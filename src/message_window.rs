@@ -14,6 +14,8 @@ pub(super) struct MessageWindow {
     last: Mail,
     /// Emails in their original formatting (web views) rather than drawn by the reader.
     original: bool,
+    /// Remote images loaded here although Settings holds them back ("Load images").
+    images_loaded: bool,
     /// The emails' web views (`mail_views.rs`).
     mail_views: crate::mail_views::MailViews,
     /// Holds the keyboard so R, A, F, E and ⌫ work here.
@@ -74,6 +76,7 @@ impl MessageWindow {
             account,
             last: mail,
             original,
+            images_loaded: false,
             mail_views,
             focus: cx.focus_handle(),
             focused_once: false,
@@ -287,6 +290,27 @@ impl Nimbra {
     }
 }
 
+/// How wide this window's toolbar is with Done's and Reply's words: the room left for the
+/// traffic lights and its padding, the two words (`worded_action`), Reply all, Forward and
+/// the five icons on the right, and (for a thread with its own formatting) the line and
+/// the Reader view / Show original button, with the 2pt gaps between them. A narrower
+/// window drops the words, so nothing reaches its edge.
+fn worded_toolbar(original: bool, cx: &App) -> f32 {
+    let mut width = 84.
+        + 14.
+        + super::reading::worded_action("Done", cx)
+        + super::reading::worded_action("Reply", cx)
+        + 2. * 30.
+        + 5. * 30.
+        + 9. * 2.;
+    if original {
+        let view = super::reading::button_width("Reader view", cx)
+            .max(super::reading::button_width("Show original", cx));
+        width += 1. + 2. * 6. + view + 2. * 2.;
+    }
+    width
+}
+
 impl Render for MessageWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Every window draws at the interface zoom.
@@ -301,7 +325,7 @@ impl Render for MessageWindow {
             (
                 n.dark,
                 n.darkens_mail(),
-                n.settings.load_images,
+                n.settings.load_images || self.images_loaded,
                 crate::webview::zoom_for(n.settings.reader_text),
                 !n.latest_folded(&m),
                 n.folds_moving(),
@@ -371,7 +395,7 @@ impl Render for MessageWindow {
         let width = from_screen(window.viewport_size().width);
 
         // As the main window's toolbar (`reading.rs`): the actions as words, then icons.
-        let worded = width >= 560.;
+        let worded = width >= worded_toolbar(m.has_html(), cx);
         // Where this window's menu buttons are, for their menus to open under them.
         let anchors = self.owner.read(cx).menu_anchors.clone();
         let tool = |name: &'static str, label: &'static str, id: usize| {
@@ -537,8 +561,24 @@ impl Render for MessageWindow {
                 lead: 0.,
                 fold_lead: &self.fold_lead,
             };
+            // Remote images held back: the button that loads them here, as in the pane.
+            let mut under = Vec::new();
+            if original && !images && super::reading::has_remote_images(&m) {
+                under.push(
+                    super::reading::images_hidden(
+                        &t,
+                        "message-window-load-images",
+                        cx.listener(|this, _, _, cx| {
+                            this.images_loaded = true;
+                            cx.notify();
+                        }),
+                        cx,
+                    )
+                    .into_any_element(),
+                );
+            }
             let content = self.owner.update(cx, |n, cx| {
-                n.conversation(&t, &conversation, None, Vec::new(), cx)
+                n.conversation(&t, &conversation, None, under, cx)
             });
             div()
                 .id("message-window-scroll")

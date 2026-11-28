@@ -11,6 +11,7 @@
 - **Where a search result lives.** Search results show the mailbox each one is in (Inbox, Done, Sent, Drafts, Spam, Trash), so a match in the trash is not mistaken for one in the inbox.
 - **Searching shows its progress.** While the search panel asks the server, the loading line the list and the reader have glides along the line under the accounts.
 - **From with one account.** The composer shows who a message is from even with a single account, as an address without a menu.
+- **Load images for one email.** With Load remote images off, an email in its own formatting has the same Load images button as the reader view: it shows that conversation's images, in the main window or in its own window, and the next one starts held back again.
 - **More in a conversation's own window.** Its toolbar has Star, Label, Move to and More, as the main window's does. Done, Trash and Star work there even while the main window shows another mailbox.
 
 ### Fixed
@@ -23,6 +24,7 @@
 - **The sidebar's top lines up.** Reload ends in line with the search field, and the search field starts on the line under the toolbars beside it.
 - **The open mailbox stands out.** Its row in the sidebar has the accent's tint, with its icon and count in the accent; account counts are plain numbers in line with the others.
 - **Done has no count.** What is done needs nothing more from you.
+- **Toolbars keep their edges.** The reading toolbar and a conversation's own window drop their actions' words as soon as they no longer fit, so the last icon never touches the edge.
 - **Confirmations fit their message.** A dialog such as Delete label is wide enough for its sentence on one line.
 
 ## [0.1.12] - 2026-11-28

@@ -154,6 +154,85 @@ pub(super) fn file_look(name: &str, mime: &str) -> (&'static str, (u32, u32)) {
     }
 }
 
+/// The strip over an email whose remote images are held back (Settings › Privacy & Security
+/// › Load remote images off), with the button that loads them for that email.
+pub(super) fn images_hidden(
+    t: &Theme,
+    id: impl Into<gpui::ElementId>,
+    load: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Div {
+    const SAYS: &str = "Remote images are hidden to protect your privacy.";
+    let id: gpui::ElementId = id.into();
+    let key = format!("{id:?}");
+    // Cut to fit with "…" by the room it had when last drawn: GPUI's own truncation
+    // measures the text before the row has its width, and crops it instead (as the
+    // sidebar's account rows find, `fit`).
+    let room = STRIP_ROOM.with(|rooms| rooms.borrow().get(&key).copied());
+    let shown = room.map_or_else(|| SAYS.to_string(), |room| fit(SAYS, room, cx));
+    card(t)
+        .min_w(dp(0.))
+        .flex()
+        .items_center()
+        .gap(dp(10.))
+        .pl(dp(12.))
+        .pr(dp(6.))
+        .py(dp(6.))
+        .text_size(dp(13.))
+        .line_height(dp(18.))
+        .child(icon("image", 16., t.text3))
+        .child(
+            div()
+                .relative()
+                .flex_1()
+                .min_w(dp(0.))
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .text_color(t.text3)
+                .child(shown)
+                // Notes the room the text has, and draws again when it changed.
+                .child(
+                    gpui::canvas(
+                        move |bounds, window, _| {
+                            let width = from_screen(bounds.size.width);
+                            let changed = STRIP_ROOM.with(|rooms| {
+                                rooms
+                                    .borrow_mut()
+                                    .insert(key.clone(), width)
+                                    .is_none_or(|was| (was - width).abs() > 0.5)
+                            });
+                            if changed {
+                                window.refresh();
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                ),
+        )
+        .child(
+            button(t, ButtonKind::Secondary, "Load images", None)
+                .id(id)
+                .flex_none()
+                .press_soft()
+                .on_click(load),
+        )
+}
+
+thread_local! {
+    /// The room each strip's text had when last drawn, by the strip's button id.
+    static STRIP_ROOM: std::cell::RefCell<HashMap<String, f32>> = Default::default();
+}
+
+/// Whether any of a thread's messages points at images on the web (its reader's blocks say).
+pub(super) fn has_remote_images(m: &Mail) -> bool {
+    !rich::image_sources(&m.body).is_empty()
+        || m.earlier
+            .iter()
+            .any(|e| !rich::image_sources(&e.blocks).is_empty())
+}
+
 /// Opens a file in Quick Look, the system's preview: nothing else is opened.
 fn quick_look(path: &std::path::Path) {
     let _ = std::process::Command::new("/usr/bin/qlmanage")
@@ -876,32 +955,12 @@ impl Nimbra {
             .line_height(dp(self.settings.reader_text.metrics().1))
             .text_color(t.text2)
             .when(pending, |d| {
-                d.child(
-                    card(t)
-                        .flex()
-                        .items_center()
-                        .gap(dp(10.))
-                        .pl(dp(12.))
-                        .pr(dp(6.))
-                        .py(dp(6.))
-                        .text_size(dp(13.))
-                        .line_height(dp(18.))
-                        .child(icon("image", 16., t.text3))
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_color(t.text3)
-                                .child("Remote images are hidden to protect your privacy."),
-                        )
-                        .child(
-                            button(t, ButtonKind::Secondary, "Load images", None)
-                                .id(("load-images", base))
-                                .press_soft()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.load_images(sources.clone(), cx)
-                                })),
-                        ),
-                )
+                d.child(images_hidden(
+                    t,
+                    ("load-images", base),
+                    cx.listener(move |this, _, _, cx| this.load_images(sources.clone(), cx)),
+                    cx,
+                ))
             })
             .children(
                 blocks
@@ -1224,7 +1283,8 @@ impl Nimbra {
         // their words); Reply all and Forward are icons beside it. A narrow pane also drops
         // the previous and next arrows (the list, J and K do that too). Show original is in
         // More actions (and V).
-        let narrow = pane_w < 600.;
+        let narrow =
+            pane_w < worded_toolbar(self.mailbox.base() == View::Drafts && !self.is_demo(), cx);
         let visible = self.visible();
         let pos = visible
             .iter()
@@ -1307,6 +1367,22 @@ impl Nimbra {
             if !m.brief.is_empty() {
                 under.push(self.brief(t, m).into_any_element());
             }
+        }
+        // In its own formatting, with remote images held back: the button that loads them
+        // for this conversation (the next one starts held back again).
+        if original && !self.original_images && has_remote_images(m) {
+            under.push(
+                images_hidden(
+                    t,
+                    "load-original-images",
+                    cx.listener(|this, _, _, cx| {
+                        this.original_images = true;
+                        cx.notify();
+                    }),
+                    cx,
+                )
+                .into_any_element(),
+            );
         }
         div()
             .flex()
@@ -3707,6 +3783,50 @@ fn fit_meta(text: &str, room: f32, cx: &App) -> String {
         }
     }
     "…".to_string()
+}
+
+/// How wide the reading toolbar is with its actions' words (Done, Snooze, Reply) and the
+/// previous and next arrows: a pane narrower than this drops them, so the last icon keeps
+/// its distance from the edge. The words are measured (in the regular face, a little more
+/// for their medium weight); the rest is the toolbar's fixed parts, as `reading` lays them
+/// out: its padding, the icons, the two lines and the 2pt gaps between them.
+fn worded_toolbar(draft: bool, cx: &App) -> f32 {
+    let word = |label: &str| worded_action(label, cx);
+    let rule = |before: f32, after: f32| {
+        1. + (LIST_RIGHT - before - 2. - GLYPH_INSET) + (LIST_RIGHT - after - 2. - GLYPH_INSET)
+    };
+    // The list button, the three words, Reply all and Forward, the five icons on the right,
+    // the arrows, the two lines and the space that pushes the right icons over (16 in all).
+    let mut width = 2. * (LIST_RIGHT - 7.)
+        + 30.
+        + rule(7., 9.)
+        + word("Done")
+        + word("Snooze")
+        + word("Reply")
+        + 2. * 30.
+        + 5. * 30.
+        + rule(7., 7.)
+        + 2. * 30.
+        + 15. * 2.;
+    if draft {
+        // Edit draft between its two spaces (`reading`), in its semibold 13pt.
+        let button = button_width("Edit draft", cx);
+        let after = 7. + GLYPH_INSET + 6. - (LIST_RIGHT - 7. - 2. - GLYPH_INSET);
+        width += 6. + button + after + 3. * 2.;
+    }
+    width
+}
+
+/// How wide an `action_button` is with its word: its padding, icon and gap, and the word
+/// (measured in the regular face, a little more for its medium weight).
+pub(super) fn worded_action(label: &str, cx: &App) -> f32 {
+    9. + 16. + 6. + text_width(label, 13.5, crate::theme::SANS, cx) * 1.05 + 9.
+}
+
+/// How wide a `button` is with `label`: its padding and border, and the label in its
+/// semibold 13pt (measured in the regular face, a little more for the weight).
+pub(super) fn button_width(label: &str, cx: &App) -> f32 {
+    14. + text_width(label, 13., crate::theme::SANS, cx) * 1.07 + 14. + 2.
 }
 
 /// A toolbar action as an icon and a word (Done, Snooze, Reply, Forward); just the icon
