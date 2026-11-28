@@ -423,6 +423,9 @@ pub struct Nimbra {
     fold_line: std::rc::Rc<std::cell::Cell<f32>>,
     /// A message opening or folding, for the emails under it (`reading::FoldLead`).
     fold_lead: reading::FoldLead,
+    /// Earlier messages opened or folded in a message window whose thread the app has no
+    /// copy of (`MessageWindow::current`), by thread and place.
+    opened_elsewhere: HashMap<(ThreadKey, usize), bool>,
     /// The display the main window is on (`popup::display_of`).
     display: Option<gpui::DisplayId>,
     /// Changes to other mailboxes than the one on screen, until they list them (`pending`).
@@ -1118,6 +1121,7 @@ impl Nimbra {
             fold_heights: Default::default(),
             fold_line: std::rc::Rc::new(std::cell::Cell::new(53.)),
             fold_lead: Default::default(),
+            opened_elsewhere: HashMap::new(),
             display: None,
             pending: Default::default(),
             store: None,
@@ -1631,6 +1635,10 @@ impl Nimbra {
             ),
             None => (String::new(), String::new(), ""),
         };
+        // As wide as its message on one line (with its padding and border), from 440 up to
+        // 560; a longer message wraps rather than stretching the sheet across the window.
+        let width =
+            (text_width(&body, 13., crate::theme::SANS, cx) + 2. * 22. + 2. + 2.).clamp(440., 560.);
         // The accounts to delete a label of every account's from, each picked or not, and
         // what deleting it there does to the mail.
         let picker = match &self.confirm {
@@ -1660,7 +1668,7 @@ impl Nimbra {
             .child(
                 div()
                     .id("confirm")
-                    .w(dp(440.))
+                    .w(dp(width))
                     .flex()
                     .flex_col()
                     .gap(dp(12.))

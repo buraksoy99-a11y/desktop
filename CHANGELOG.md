@@ -11,14 +11,19 @@
 - **Where a search result lives.** Search results show the mailbox each one is in (Inbox, Done, Sent, Drafts, Spam, Trash), so a match in the trash is not mistaken for one in the inbox.
 - **Searching shows its progress.** While the search panel asks the server, the loading line the list and the reader have glides along the line under the accounts.
 - **From with one account.** The composer shows who a message is from even with a single account, as an address without a menu.
+- **More in a conversation's own window.** Its toolbar has Star, Label, Move to and More, as the main window's does. Done, Trash and Star work there even while the main window shows another mailbox.
 
 ### Fixed
+- **A conversation in its own window reads as in the reading pane.** Earlier messages fold to their lines and open again with the same motion, each open message has its own Reply, Reply all and Forward, and the text, emails and attachments sit as they do in the pane.
 - **Typing scrolls a line at a time.** Pressing Return near the bottom of a long message no longer jumps the page half a screen every few lines.
 - **The link field opens where you write.** In an empty message it opens at the top, not down by the signature, and its shadow is softer in light mode.
 - **No flash in the composer.** The message area no longer shows a light strip for a moment when it is resized.
 - **The loading screen matches the list.** All and Unread show while mail loads as they do once it has, with their icons.
 - **Edit draft sits evenly.** The button has the same space on either side in the toolbar.
 - **The sidebar's top lines up.** Reload ends in line with the search field, and the search field starts on the line under the toolbars beside it.
+- **The open mailbox stands out.** Its row in the sidebar has the accent's tint, with its icon and count in the accent; account counts are plain numbers in line with the others.
+- **Done has no count.** What is done needs nothing more from you.
+- **Confirmations fit their message.** A dialog such as Delete label is wide enough for its sentence on one line.
 
 ## [0.1.12] - 2026-11-28
 
