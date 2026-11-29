@@ -2176,7 +2176,7 @@ impl Nimbra {
     /// what each account's connection learnt of the people it writes with (`contacts.rs`),
     /// the account the message is written from counting double, and from the mail open on
     /// screen. Never the user's own addresses, nor anyone already in the field.
-    fn match_contacts(&self, token: &str, present: &[String]) -> Vec<mail::Person> {
+    pub(super) fn match_contacts(&self, token: &str, present: &[String]) -> Vec<mail::Person> {
         let from = self
             .compose
             .as_ref()
@@ -2758,9 +2758,10 @@ impl Nimbra {
                         .border_1()
                         .border_color(t.border_strong)
                         .text_size(dp(13.))
-                        .child(div().mr(dp(1.)).child(self.face(
+                        // Typed here by the user: their own address wears their picture.
+                        .child(div().mr(dp(1.)).child(self.face_held(
                             &person,
-                            mail::Authenticity::Unknown,
+                            nimbra_core::accounts::Held::OwnCopy,
                             crate::data::tone_for(&person),
                             &crate::data::initials(&person),
                             16.,
