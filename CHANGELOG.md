@@ -4,6 +4,7 @@
 
 ### Changed
 - **The reader keeps a readable width.** In a wide window, a message in the native reader stays a comfortable column in the middle of the pane, as it already did in a message's own window, instead of running across the whole pane. An email in its original formatting still takes the pane's width.
+- **Split Inbox tabs reach Inbox zero too.** Clearing Primary, Updates, Promotions or Social shows the Inbox zero screen, as the Inbox does, instead of "Nothing in Primary". Not while Unread hides read mail there, or before all of it was checked. Drafts, Sent, labels and the other mailboxes still say "Nothing in …".
 - **No mailbox pill over the subject.** The reader no longer repeats the mailbox you opened the thread from (such as Starred or All Mail) over its subject; the thread's labels still show under it, as in the original formatting.
 - **Cc Bcc is a button the keyboard reaches.** Tab stops on it, and Space or Return opens the Cc and Bcc fields with the cursor in Cc, as a click does.
 - **Attach files and Send later have shortcuts.** ⇧⌘A opens the file picker, as the paperclip does, and ⇧⌘↵ opens the Send later menu (it sends nothing until a time is picked). Both can be changed in Settings › Shortcuts, and the Send later button and the paperclip's tooltip show them.
@@ -22,6 +23,7 @@
 - **From and the composer's menus answer to the keyboard.** With From focused, Space, Return, ↑ or ↓ opens its accounts; in it, and in the Send later menu, ↑ and ↓ move, Return picks and Esc closes only the menu, without asking about the draft.
 - **A draft opens again right after it is saved.** Gmail puts a draft that is not a reply in a new thread each time it is saved, so opening its row in Drafts just after (Edit draft, or only selecting it) said "That draft is no longer in Gmail." and then "That draft is still saving." over and over. Its row now follows the draft to its new thread, in every list, and a draft saved in this session is opened by its own id, which a save never changes.
 - **The hidden sidebar shows in full over an email in its original formatting.** Bringing it in from the window's left edge while reading a long email showed only its top, as the email covered the rest. The email is now cut short of the sidebar as it slides in and out, without moving or laying out the email again.
+- **Switching accounts always opens the Inbox.** Switching to another account right after launch could take it back to the mailbox Nimbra was last left in (its Drafts, say) once its mail had loaded, instead of its Inbox.
 - **A draft closed while it was saving no longer stays dimmed.** Closing a composer with Esc just as it saved on its own left its row in Drafts dimmed as "Saving to Drafts" for good, and it could not be opened.
 
 ## [0.1.15] - 2026-11-29
