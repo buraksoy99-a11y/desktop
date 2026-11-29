@@ -285,6 +285,38 @@ const MOODBOARD_ASK_HTML: &str = r#"<p>Hi Elena,</p>
                 aurora feel is welcome.</p><p>Luan</p>"#;
 
 pub fn inbox() -> Vec<Mail> {
+    let mut mails = sample_threads();
+    for m in &mut mails {
+        let (address, authenticity) = sample_sender(&m.sender);
+        m.sender_address = address.into();
+        m.authenticity = authenticity;
+        if m.header.from.address == address {
+            m.header.authenticity = authenticity;
+        }
+    }
+    mails
+}
+
+/// Who each sample thread is from, for their picture: the companies' mail and that of the
+/// people with a Gravatar passes DMARC.
+fn sample_sender(name: &str) -> (&'static str, mail::Authenticity) {
+    use mail::Authenticity::{Pass, Unknown};
+    match name {
+        "Mira Kovač" => ("mira@northwind.studio", Pass),
+        "Jonah Reyes" => ("jonah@northwind.studio", Pass),
+        "Ana Petrović" => ("ana@example.com", Unknown),
+        "Elena Brooks" => ("elena@example.com", Pass),
+        "Daniel Osei" => ("daniel@example.com", Unknown),
+        "Stripe" => ("payouts@stripe.example", Pass),
+        "Linear" => ("notifications@linear.example", Pass),
+        "Figma" => ("comments@figma.example", Pass),
+        "Google Calendar" => ("calendar@google.example", Pass),
+        "Notion" => ("notify@mail.notion.so", Pass),
+        _ => ("", Unknown),
+    }
+}
+
+fn sample_threads() -> Vec<Mail> {
     vec![
         {
             let mut m = mail(
@@ -312,6 +344,7 @@ pub fn inbox() -> Vec<Mail> {
                 attachments: Vec::new(),
                 unsubscribe: None,
                 message_id: String::new(),
+                authenticity: mail::Authenticity::Unknown,
             };
             m.participants = "Mira, Jonah and you · 3 messages".into();
             m.sample = vec![(Tone::Mint, "Yesterday"), (Tone::Violet, "Tue")];

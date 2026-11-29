@@ -1554,11 +1554,39 @@ impl SettingsWindow {
             cx,
             |n| n.settings.subject_own_line = !n.settings.subject_own_line,
         );
+        let pictures = self.profile_pictures(t, cx);
         vec![
             group(t, Some("Theme"), vec![tiles]),
             group(t, None, vec![zoom_row, size_row]),
             group(t, None, vec![order_row, lines_row]),
+            group(t, Some("Profile Pictures"), pictures),
         ]
+    }
+
+    /// Where sender pictures come from: one row per source, each with its switch, in the
+    /// order they are asked.
+    fn profile_pictures(&mut self, t: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let sources = self.owner.read(cx).settings.avatar_sources.clone();
+        sources
+            .iter()
+            .enumerate()
+            .filter_map(|(i, setting)| {
+                let source = nimbra_core::avatars::Source::from_id(&setting.id)?;
+                let (label, detail) = source_words(source);
+                let flip = setting.id.clone();
+                let control = switch(t, setting.enabled)
+                    .id(("picture-source", i))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let flip = flip.clone();
+                        this.owner.update(cx, |n, cx| {
+                            let sources =
+                                super::pictures::flipped(&n.settings.avatar_sources, &flip);
+                            n.set_avatar_sources(sources, cx);
+                        });
+                    }));
+                Some(row(t, label, detail, control).into_any_element())
+            })
+            .collect()
     }
 
     fn reading(&mut self, t: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -3673,6 +3701,23 @@ fn bundled() -> bool {
     #[cfg(not(target_os = "macos"))]
     {
         false
+    }
+}
+
+/// A source's name, and what it sends where.
+fn source_words(source: nimbra_core::avatars::Source) -> (&'static str, &'static str) {
+    use nimbra_core::avatars::Source;
+    match source {
+        Source::Business => ("Business Logos", "For mail verified as sent by the company"),
+        Source::Gravatar => (
+            "Gravatar",
+            "Sends Gravatar a hash of the sender's address, easy to reverse for a known \
+             address, and your IP address",
+        ),
+        Source::Website => (
+            "Website Icons",
+            "From the sender's company website, which sees your IP address",
+        ),
     }
 }
 
