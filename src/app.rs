@@ -838,7 +838,8 @@ pub struct Nimbra {
     apple_watch: Option<crate::system_contacts::ChangeWatch>,
     /// Coming to the front checks Apple Contacts' access (set up with the first frame).
     _activation: Option<gpui::Subscription>,
-    /// The accounts with a picture the user chose (Settings › Accounts › Remove picture).
+    /// The accounts with a picture the user chose (Settings › Accounts, the × on a chosen
+    /// picture removes it).
     chosen_photos: HashSet<String>,
     /// Why the picture last chosen for an account (its id) was not taken, shown under it in
     /// Settings › Accounts.
@@ -1482,11 +1483,17 @@ impl Nimbra {
         // it on Add account, settings-remove asks to remove an account.
         if let Some(tab) = settings_window::screen_tab(&screen) {
             let form = screen == "settings-account";
+            // settings-accounts-picture: the first account shows as having a picture of the
+            // user's own, in memory only, for its ×.
+            let chosen = screen == "settings-accounts-picture";
             // After the main window is up.
             cx.spawn(async move |this, cx| {
                 this.update(cx, |this, cx| {
                     if form {
                         this.open_account_form_in_settings(cx);
+                    }
+                    if chosen && let Some(first) = this.settings.accounts.first() {
+                        this.chosen_photos.insert(first.id.clone());
                     }
                     this.open_settings_on(Some(tab), None, cx)
                 })
@@ -1925,13 +1932,15 @@ impl Nimbra {
         // Opened after this update: the new window reads the app as it draws.
         cx.defer(move |cx| {
             let size = gpui::size(to_screen(900.), to_screen(780.));
-            let mut bounds = gpui::Bounds::centered(None, size, cx);
+            // Over the main window, on its display, each further one a step down and right.
+            let (display_id, mut bounds) = crate::popup::over_main_window(size, cx);
             bounds.origin.x += to_screen(offset);
             bounds.origin.y += to_screen(offset);
             let me = owner.clone();
             let opened = cx.open_window(
                 gpui::WindowOptions {
                     window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
+                    display_id,
                     titlebar: Some(gpui::TitlebarOptions {
                         title: Some(mail.subject.clone().into()),
                         appears_transparent: true,
@@ -2100,12 +2109,14 @@ impl Nimbra {
         let dark = self.dark;
         // Opened once this update is over: the new window reads the app as it draws.
         cx.defer(move |cx| {
-            let bounds =
-                gpui::Bounds::centered(None, gpui::size(to_screen(860.), to_screen(620.)), cx);
+            // Over the main window, on its display.
+            let (display_id, bounds) =
+                crate::popup::over_main_window(gpui::size(to_screen(860.), to_screen(620.)), cx);
             let me = owner.clone();
             let opened = cx.open_window(
                 gpui::WindowOptions {
                     window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
+                    display_id,
                     titlebar: Some(gpui::TitlebarOptions {
                         title: Some("Settings".into()),
                         appears_transparent: true,
