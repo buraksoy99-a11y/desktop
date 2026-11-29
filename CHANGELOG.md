@@ -1,6 +1,6 @@
 # Nimbra changelog
 
-## [Unreleased]
+## [0.1.13] - 2026-11-29
 
 ### New
 - **Your mail, kept on this Mac.** Every mailbox opens from an encrypted store on this Mac, at once and offline too, with no limit of a few hundred threads: scrolling reads it, and asks the server only past what it holds, so loading more goes on where it left off after a restart. What changes elsewhere (read, starred, moved, labelled or deleted on another device) changes every mailbox here at the next check. A conversation opened once opens again without the network, and search finds kept mail offline before the server answers.
