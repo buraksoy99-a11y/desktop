@@ -1,6 +1,6 @@
 # Nimbra changelog
 
-## [Unreleased]
+## [0.1.19] - 2026-11-30
 
 ### Added
 - **Loading Gmail for the first time.** After you add an account, the card at the bottom of the window (the one updates use) says Nimbra is loading your mail for the first time, with a bar and how many conversations are in so far, until the download is done.
