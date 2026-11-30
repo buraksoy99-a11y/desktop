@@ -1,6 +1,6 @@
 # Nimbra changelog
 
-## [Unreleased]
+## [0.1.17] - 2026-11-30
 
 ### Added
 - **Write several messages at once.** Each window has a message of its own: reply in a message's own window while another reply is open in the main window, pop a message out into its own window and start the next one, and switch between them as you like. Each keeps its own text, its own "Save this draft?" question and its own drafts saving in the background, and closing a window asks only about the message written in it. Quitting still finishes or saves every one of them.
