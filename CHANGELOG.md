@@ -1,6 +1,6 @@
 # Nimbra changelog
 
-## [Unreleased]
+## [0.1.18] - 2026-11-30
 
 ### Added
 - **Choose the app icon.** Settings › Appearance has an App Icon section with eleven icons beside the default: Daybreak, Borealis, Ember, Tide, Graphite, Paper, Full Moon, Synthwave, Sakura, Spectrum and Luxe. The one you pick shows in the Dock right away and stays there, also while Nimbra is closed.
