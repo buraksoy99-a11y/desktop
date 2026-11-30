@@ -1587,6 +1587,10 @@ impl Nimbra {
                 if fresh.is_empty() {
                     continue;
                 }
+                let pictures = this
+                    .update(cx, |this, _| this.notification_pictures())
+                    .ok()
+                    .flatten();
                 // Blocked senders' mail is moved away first, and never notifies.
                 let (fresh, summaries) = cx
                     .background_executor()
@@ -1595,13 +1599,14 @@ impl Nimbra {
                         let news =
                             nimbra_core::notifying::new_mail(&*client, store.as_deref(), fresh);
                         let rows = arrivals(&*client, &news);
-                        (news.fresh, (news.named, rows))
+                        let faces = faces_of(&news.named, pictures.as_ref());
+                        (news.fresh, (news.named, rows, faces))
                     })
                     .await;
                 if fresh.is_empty() {
                     continue;
                 }
-                let (summaries, rows) = summaries;
+                let (summaries, rows, faces) = summaries;
                 let extra = fresh.len().saturating_sub(summaries.len());
                 this.update(cx, |this, cx| {
                     // In the lists first, so the notification opens a thread that is there.
@@ -1611,12 +1616,17 @@ impl Nimbra {
                     if !this.settings.notifications {
                         return;
                     }
-                    for mail in &summaries {
-                        crate::notify::show(
+                    for (mail, face) in summaries.iter().zip(&faces) {
+                        crate::notify::show_from(
                             &format!("acct:{account}:{}", mail.id),
                             &mail.sender,
                             &mail.subject,
                             this.settings.notify_sound,
+                            Some(crate::notify::Sender {
+                                name: &mail.sender,
+                                address: &mail.sender_address,
+                                picture: face.as_deref(),
+                            }),
                         );
                     }
                     if extra > 0 {
@@ -1693,6 +1703,10 @@ impl Nimbra {
                         })
                         .unwrap_or_default();
                     let stamp = this.update(cx, |this, _| this.tally.stamp()).unwrap_or(0);
+                    let pictures = this
+                        .update(cx, |this, _| this.notification_pictures())
+                        .ok()
+                        .flatten();
                     let checked = cx
                         .background_executor()
                         .spawn(async move {
@@ -1729,6 +1743,7 @@ impl Nimbra {
                                 nimbra_core::notifying::new_mail(&*client, store.as_deref(), fresh);
                             let rows = arrivals(&*client, &news);
                             let unread = listing::inbox_unread(&*client);
+                            let faces = faces_of(&news.named, pictures.as_ref());
                             let (summaries, extra) = (news.named, news.more);
                             // Snoozes and scheduled sends kept with this account.
                             let woken = store.as_ref().map_or_else(Vec::new, |store| {
@@ -1739,10 +1754,11 @@ impl Nimbra {
                                     || writes.begin(),
                                 )
                             });
-                            anyhow::Ok((at, summaries, extra, changed, unread, woken, rows))
+                            anyhow::Ok((at, summaries, extra, changed, unread, woken, rows, faces))
                         })
                         .await;
-                    let Ok((at, summaries, extra, changed, unread, woken, rows)) = checked else {
+                    let Ok((at, summaries, extra, changed, unread, woken, rows, faces)) = checked
+                    else {
                         continue; // offline or signed out: next time
                     };
                     feeds.insert(id.clone(), at);
@@ -1770,12 +1786,17 @@ impl Nimbra {
                         // In All inboxes first, so the notification opens a thread that is there.
                         this.arrived(&id, rows, cx);
                         if this.settings.notifications {
-                            for mail in &summaries {
-                                crate::notify::show(
+                            for (mail, face) in summaries.iter().zip(&faces) {
+                                crate::notify::show_from(
                                     &format!("acct:{id}:{}", mail.id),
                                     &mail.sender,
                                     &mail.subject,
                                     this.settings.notify_sound,
+                                    Some(crate::notify::Sender {
+                                        name: &mail.sender,
+                                        address: &mail.sender_address,
+                                        picture: face.as_deref(),
+                                    }),
                                 );
                             }
                             // Back from a snooze, as when the account is the one shown.
@@ -3315,6 +3336,53 @@ fn more_of_account(
         .map(|summary| listing::of_account::<Mail>(summary, account))
         .collect();
     Ok((rows, next))
+}
+
+/// Where notification pictures are looked up, and the sources to ask.
+pub(super) type NotificationPictures = (
+    std::sync::Arc<dyn super::pictures::Lookup>,
+    Vec<nimbra_core::avatars::Source>,
+);
+
+/// How long new-mail notifications wait for their senders' pictures, all together. Past it
+/// they show without one; a picture still on its way is kept for the list all the same.
+const FACE_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The sender's picture for each mail to notify about, in order, or none for those not
+/// found within `FACE_WAIT`. Each is looked up on a thread of its own, at once. Blocking (up
+/// to `FACE_WAIT`): off the main thread.
+fn faces_of(
+    named: &[mail::Summary],
+    pictures: Option<&NotificationPictures>,
+) -> Vec<Option<Vec<u8>>> {
+    let Some((lookup, sources)) = pictures else {
+        return vec![None; named.len()];
+    };
+    let deadline = std::time::Instant::now() + FACE_WAIT;
+    let waiting: Vec<_> = named
+        .iter()
+        .map(|mail| {
+            let (sent, face) = std::sync::mpsc::sync_channel(1);
+            let (lookup, sources) = (lookup.clone(), sources.clone());
+            let (address, authenticity) = (mail.sender_address.clone(), mail.authenticity);
+            std::thread::spawn(move || {
+                let _ = sent.send(super::pictures::for_notification(
+                    lookup.as_ref(),
+                    &sources,
+                    &address,
+                    authenticity,
+                ));
+            });
+            face
+        })
+        .collect();
+    waiting
+        .into_iter()
+        .map(|face| {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            face.recv_timeout(left).ok().flatten()
+        })
+        .collect()
 }
 
 /// The threads that just arrived (`new_mail`), as list rows: the ones named in a
