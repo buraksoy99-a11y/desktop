@@ -586,8 +586,12 @@ impl LoadingLine {
 
 /// What went wrong, in a soft rose box with an alert icon (the Add account sheet, Settings ›
 /// Privacy & Security › Contacts). It opens over a moment (its height and opacity) so what
-/// holds it grows smoothly instead of jumping.
-pub fn error_callout(t: &crate::theme::Theme, error: &SharedString) -> gpui::AnyElement {
+/// holds it grows smoothly instead of jumping. `after`, if any, sits at its end (a link).
+pub fn error_callout(
+    t: &crate::theme::Theme,
+    error: &SharedString,
+    after: Option<gpui::AnyElement>,
+) -> gpui::AnyElement {
     let callout = div()
         .flex()
         .items_start()
@@ -607,7 +611,8 @@ pub fn error_callout(t: &crate::theme::Theme, error: &SharedString) -> gpui::Any
                 .line_height(dp(18.))
                 .text_color(t.text)
                 .child(error.clone()),
-        );
+        )
+        .children(after);
     if crate::system::reduces_motion() {
         return callout.into_any_element();
     }

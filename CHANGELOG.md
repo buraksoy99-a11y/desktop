@@ -1,5 +1,10 @@
 # Nimbra changelog
 
+## [Unreleased]
+
+### Changed
+- **Yahoo and AOL ask for an app password.** When Yahoo or AOL turns down a password in Add account or Sign in again, Nimbra says to make an app password in that provider's Account security settings, with a **How?** link to the steps. Gmail's app password message gets the same link.
+
 ## [0.1.22] - 2026-12-01
 
 ### Fixed
