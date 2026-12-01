@@ -1,6 +1,6 @@
 # Nimbra changelog
 
-## [Unreleased]
+## [0.1.23] - 2026-12-01
 
 ### Added
 - **Move and delete by word in every field.** In To, Cc, Bcc, Subject, search, Add account, Settings and the label sheets, ⌥← / ⌥→ jump a word at a time (in an address, each part: mira, kovac, northwind, studio), ⇧⌥← / ⇧⌥→ select by word, ⌥⌫ / ⌥⌦ delete the word before or after, and ⌘⌫ deletes to the start of the line (⌘⌦ to its end). ⇧⌘← / ⇧⌘→ and ⇧Home / ⇧End select to either end, and ⌃E goes to the end. In a password field a word is the whole password, as on the Mac.
