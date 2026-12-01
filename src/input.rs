@@ -59,8 +59,13 @@ impl EventEmitter<InputEvent> for TextInput {}
 
 /// Keys for every text field. They only apply while a field has focus.
 pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys(bindings());
+}
+
+/// The text fields' keys (`bind_keys`).
+pub fn bindings() -> Vec<KeyBinding> {
     let context = Some("TextInput");
-    cx.bind_keys([
+    vec![
         KeyBinding::new("backspace", Backspace, context),
         KeyBinding::new("delete", Delete, context),
         KeyBinding::new("left", Left, context),
@@ -85,7 +90,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("down", Down, context),
         KeyBinding::new("tab", Tab, context),
         KeyBinding::new("shift-tab", BackTab, context),
-    ]);
+    ]
 }
 
 const SECRET_DOT: &str = "•";

@@ -641,3 +641,121 @@ fn main() {
         cx.activate(true);
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{KeyContext, Keymap, Keystroke};
+
+    /// Every key the app binds, as `apply_shortcuts` binds them.
+    fn keymap() -> Keymap {
+        let mut keymap = Keymap::new(input::bindings());
+        keymap.add_bindings(app::compose_pill_bindings());
+        keymap.add_bindings(shortcuts::bindings(&Default::default()));
+        keymap.add_bindings(fixed_bindings());
+        keymap
+    }
+
+    /// The actions `keys` (one keystroke after another) run with the keyboard in `path`
+    /// (the key contexts from the window's root down).
+    fn run(keymap: &Keymap, path: &[&str], keys: &[&str]) -> Vec<String> {
+        let path: Vec<KeyContext> = path.iter().map(|c| KeyContext::parse(c).unwrap()).collect();
+        let mut typed = Vec::new();
+        let mut actions = Vec::new();
+        for key in keys {
+            typed.push(Keystroke::parse(key).unwrap());
+            let (bindings, pending) = keymap.bindings_for_input(&typed, &path);
+            actions.extend(bindings.iter().map(|b| b.action().name().to_string()));
+            if !pending {
+                typed.clear();
+            }
+        }
+        actions
+    }
+
+    /// Keys typed in a sheet over the main window (a password, say): bare letters,
+    /// digits, punctuation, the list's keys, and the composer's and mail view's chords.
+    fn typed_keys() -> Vec<String> {
+        let mut keys: Vec<String> = ('a'..='z').map(String::from).collect();
+        keys.extend(('a'..='z').map(|c| format!("shift-{c}")));
+        keys.extend(('0'..='9').map(String::from));
+        keys.extend(
+            [
+                "-",
+                "=",
+                "/",
+                "shift-/",
+                "?",
+                ".",
+                ",",
+                "[",
+                "]",
+                "space",
+                "shift-space",
+                "enter",
+                "backspace",
+                "delete",
+                "up",
+                "down",
+                "home",
+                "end",
+                "cmd-enter",
+                "ctrl-enter",
+                "cmd-s",
+                "cmd-shift-a",
+                "cmd-shift-enter",
+                "cmd-shift-f",
+                "cmd-shift-s",
+                "cmd-z",
+                "cmd-f",
+                "cmd-backspace",
+                "cmd-1",
+                "cmd-up",
+            ]
+            .map(String::from),
+        );
+        keys
+    }
+
+    #[test]
+    fn keys_in_a_sheet_never_reach_the_window_beneath() {
+        let keymap = keymap();
+        // With a field of the sheet focused, only the field's own keys apply; with none
+        // (a dialog's buttons), none at all.
+        for path in [vec![shortcuts::MODAL, "TextInput"], vec![shortcuts::MODAL]] {
+            for key in typed_keys() {
+                for action in run(&keymap, &path, &[key.as_str()]) {
+                    assert!(
+                        action.starts_with("text_input::"),
+                        "{key} in {path:?} runs {action}"
+                    );
+                }
+            }
+            // Sequences too (G then I: Inbox).
+            for second in ["i", "s", "d", "t", "a", "b", "l"] {
+                let actions = run(&keymap, &path, &["g", second]);
+                assert!(
+                    actions.is_empty(),
+                    "g {second} in {path:?} runs {actions:?}"
+                );
+            }
+        }
+        // Escape still closes the sheet.
+        assert_eq!(
+            run(&keymap, &[shortcuts::MODAL, "TextInput"], &["escape"]),
+            ["nimbra::Dismiss"]
+        );
+    }
+
+    #[test]
+    fn the_same_keys_act_without_a_sheet() {
+        // What a sheet turns off, so that the test above checks something.
+        let keymap = keymap();
+        assert_eq!(run(&keymap, &["Mail"], &["c"]), ["nimbra::Compose"]);
+        assert_eq!(run(&keymap, &["Mail"], &["g", "i"]), ["nimbra::GoInbox"]);
+        assert_eq!(
+            run(&keymap, &["Composer", "TextInput"], &["cmd-enter"]),
+            ["nimbra::SendMail"]
+        );
+    }
+}

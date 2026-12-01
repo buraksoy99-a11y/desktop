@@ -119,14 +119,17 @@ pub(super) struct MenuState {
 
 impl Nimbra {
     pub(super) fn menu_state(&self) -> MenuState {
-        let open = self.visible().contains(&self.selected);
-        let targets = !self.palette && !self.targets().is_empty();
+        // A sheet or dialog over the window: nothing under it is acted on from the menu bar
+        // either.
+        let modal = self.modal_open();
+        let open = !modal && self.visible().contains(&self.selected);
+        let targets = !modal && !self.palette && !self.targets().is_empty();
         MenuState {
             open,
             answer: open && !self.palette && self.compose.is_none(),
             done: targets && self.done_change().is_some(),
             targets,
-            undo: self.can_undo(),
+            undo: !modal && self.can_undo(),
             original: open
                 && (self.original || self.mails.get(self.selected).is_some_and(|m| m.has_html())),
         }

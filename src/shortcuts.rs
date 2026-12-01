@@ -32,6 +32,9 @@ pub const MAIL: &str = "Mail && !TextInput";
 /// keys itself: `editor_keys`).
 pub const COMPOSER: &str = "Composer";
 pub const EDITOR: &str = "Editor";
+/// The main window while a sheet or dialog is open over it (`Nimbra::modal_open`): none of
+/// the mail view's or the composer's keys apply, only the sheet's own and the app's.
+pub const MODAL: &str = "Modal";
 
 /// Where Settings › Shortcuts lists an action.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
