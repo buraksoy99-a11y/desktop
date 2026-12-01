@@ -1797,10 +1797,6 @@ impl Nimbra {
         this
     }
 
-    /// Moves the keyboard to `focus`. GPUI's focus is its own: an email (a web view) that was
-    /// clicked keeps the system's keyboard, and typing would go there, even with the email
-    /// hidden under the search panel. So the email gives it back, unless the message editor
-    /// (a web view too) is what gets it.
     /// A sheet or dialog is open over the main window's content (Add account or Sign in
     /// again, a confirmation, New label). While it is, it alone takes the keyboard: the
     /// window's shortcuts and the composer's keys are off (its key context is `shortcuts::MODAL`), and
@@ -1847,6 +1843,10 @@ impl Nimbra {
         self.pending_focus = Some(back);
     }
 
+    /// Moves the keyboard to `focus`. GPUI's focus is its own: an email (a web view) that was
+    /// clicked keeps the system's keyboard, and typing would go there, even with the email
+    /// hidden under the search panel. So the email gives it back, unless the message editor
+    /// (a web view too) is what gets it.
     fn apply_focus(&self, focus: &FocusHandle, window: &mut Window) {
         window.focus(focus);
         if *focus != self.editor_focus {

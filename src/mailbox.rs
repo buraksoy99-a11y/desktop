@@ -3476,8 +3476,6 @@ pub(super) fn loaded(rows: Vec<crate::data::Row>) -> Vec<Mail> {
 /// enough ahead that a page is there before a steady scroll reaches the end.
 const LOOKAHEAD_SCREENS: f32 = 2.5;
 
-/// Whether the next page is due, with `left` points of list below its view and a view
-/// `view_h` points tall. Not before the list has a height: it would always look due.
 /// Drops what an account blocks from a page of an inbox (`crate::blocking::Screen`: the Blocked
 /// label and the blocked senders, from its store), so blocked mail never shows in one, not
 /// even for the moment before it is moved away. Any other mailbox, or no store, is left as
@@ -3496,6 +3494,8 @@ pub(super) fn screened<T: listing::Listed>(
     }
 }
 
+/// Whether the next page is due, with `left` points of list below its view and a view
+/// `view_h` points tall. Not before the list has a height: it would always look due.
 fn page_due(left: f32, view_h: f32) -> bool {
     view_h > 0. && left < view_h * LOOKAHEAD_SCREENS
 }

@@ -1045,7 +1045,6 @@ impl Nimbra {
     }
 }
 
-/// Labels are each account's own, so one goes on one account's threads at a time.
 /// Moving a thread out of Blocked takes a label off it, which waits for no connection.
 const LEAVING_BLOCKED_OFFLINE: &str = "Moving out of Blocked needs a connection.";
 
@@ -1100,6 +1099,7 @@ pub(super) fn leave_blocked_now(
     Ok(crate::blocking::set(store, &address, false)?.then_some(address))
 }
 
+/// Labels are each account's own, so one goes on one account's threads at a time.
 pub(super) const ONE_ACCOUNT: &str =
     "A label belongs to one account: pick conversations from one account to label them.";
 
