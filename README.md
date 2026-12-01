@@ -19,6 +19,7 @@
     <img src="https://img.shields.io/badge/UI-GPUI-8b7cff?style=flat" alt="GPUI" />
     <img src="https://img.shields.io/badge/mail-Gmail%20%C2%B7%20Microsoft%20%C2%B7%20IMAP-555?style=flat" alt="Gmail, Microsoft and IMAP" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3da639?style=flat" alt="MIT license" /></a>
+    <a href="https://discord.gg/ApBTVTSTBm"><img src="https://img.shields.io/badge/chat-Discord-5865F2?style=flat&logo=discord&logoColor=white" alt="Discord" /></a>
   </p>
 
   <p>
@@ -28,7 +29,8 @@
     <a href="#privacy">Privacy</a> ·
     <a href="#telemetry">Telemetry</a> ·
     <a href="docs/guide.md">Guide</a> ·
-    <a href="CONTRIBUTING.md">Contributing</a>
+    <a href="CONTRIBUTING.md">Contributing</a> ·
+    <a href="https://discord.gg/ApBTVTSTBm">Discord</a>
   </p>
 </div>
 
@@ -119,6 +121,7 @@ Nimbra counts two things, anonymously: how many Macs open it each day, and how m
 Bug fixes are welcome; for anything bigger, start a discussion first. [CONTRIBUTING.md](CONTRIBUTING.md) has how to
 run it, what a good change looks like, and the commit style ([Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/)).
 Found a security problem? Report it privately: see [SECURITY.md](SECURITY.md).
+Questions or ideas? Talk to us on [Discord](https://discord.gg/ApBTVTSTBm).
 
 ## License
 
