@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- **Move and delete by word in every field.** In To, Cc, Bcc, Subject, search, Add account, Settings and the label sheets, ⌥← / ⌥→ jump a word at a time (in an address, each part: mira, kovac, northwind, studio), ⇧⌥← / ⇧⌥→ select by word, ⌥⌫ / ⌥⌦ delete the word before or after, and ⌘⌫ deletes to the start of the line (⌘⌦ to its end). ⇧⌘← / ⇧⌘→ and ⇧Home / ⇧End select to either end, and ⌃E goes to the end. In a password field a word is the whole password, as on the Mac.
+
 ### Changed
 - **Yahoo and AOL ask for an app password.** When Yahoo or AOL turns down a password in Add account or Sign in again, Nimbra says to make an app password in that provider's Account security settings, with a **How?** link to the steps. Gmail's app password message gets the same link.
 

@@ -29,6 +29,16 @@ actions!(
         SelectAll,
         Home,
         End,
+        WordLeft,
+        WordRight,
+        SelectWordLeft,
+        SelectWordRight,
+        SelectToStart,
+        SelectToEnd,
+        DeleteWordLeft,
+        DeleteWordRight,
+        DeleteToStart,
+        DeleteToEnd,
         ShowCharacterPalette,
         Paste,
         Cut,
@@ -84,6 +94,21 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("end", End, context),
         KeyBinding::new("cmd-left", Home, context),
         KeyBinding::new("cmd-right", End, context),
+        // Emacs' line end, as in every Mac field (⌃A stays Select All).
+        KeyBinding::new("ctrl-e", End, context),
+        // By word and to either end, as in every Mac field.
+        KeyBinding::new("alt-left", WordLeft, context),
+        KeyBinding::new("alt-right", WordRight, context),
+        KeyBinding::new("alt-shift-left", SelectWordLeft, context),
+        KeyBinding::new("alt-shift-right", SelectWordRight, context),
+        KeyBinding::new("shift-cmd-left", SelectToStart, context),
+        KeyBinding::new("shift-cmd-right", SelectToEnd, context),
+        KeyBinding::new("shift-home", SelectToStart, context),
+        KeyBinding::new("shift-end", SelectToEnd, context),
+        KeyBinding::new("alt-backspace", DeleteWordLeft, context),
+        KeyBinding::new("alt-delete", DeleteWordRight, context),
+        KeyBinding::new("cmd-backspace", DeleteToStart, context),
+        KeyBinding::new("cmd-delete", DeleteToEnd, context),
         KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, context),
         KeyBinding::new("enter", Enter, context),
         KeyBinding::new("up", Up, context),
@@ -324,6 +349,26 @@ impl TextInput {
         self.replace_text_in_range(None, "", window, cx)
     }
 
+    /// A word or line key (`Motion`): moves, selects or deletes as a Mac field does.
+    fn apply(&mut self, motion: Motion, window: &mut Window, cx: &mut Context<Self>) {
+        let caret = Caret {
+            text: &self.content,
+            selected: self.selected_range.clone(),
+            cursor: self.cursor_offset(),
+            secret: self.secret,
+        };
+        match caret.edit(motion) {
+            Edit::MoveTo(offset) => self.move_to(offset, cx),
+            Edit::SelectTo(offset) => self.select_to(offset, cx),
+            Edit::Remove(range) => {
+                let range = self.range_to_utf16(&range);
+                self.replace_text_in_range(Some(range), "", window, cx)
+            }
+            Edit::AtStart => cx.emit(InputEvent::BackspaceAtStart),
+            Edit::Nothing => {}
+        }
+    }
+
     fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected_range.is_empty() {
             self.select_to(self.next_boundary(self.cursor_offset()), cx)
@@ -420,15 +465,8 @@ impl TextInput {
     }
 
     fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
-        if self.selection_reversed {
-            self.selected_range.start = offset
-        } else {
-            self.selected_range.end = offset
-        };
-        if self.selected_range.end < self.selected_range.start {
-            self.selection_reversed = !self.selection_reversed;
-            self.selected_range = self.selected_range.end..self.selected_range.start;
-        }
+        (self.selected_range, self.selection_reversed) =
+            extend(self.selected_range.clone(), self.selection_reversed, offset);
         self.hold_cursor(cx);
         cx.notify()
     }
@@ -848,6 +886,36 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::home))
             .on_action(cx.listener(Self::end))
+            .on_action(cx.listener(|this, _: &WordLeft, window, cx| {
+                this.apply(Motion::WordLeft, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &WordRight, window, cx| {
+                this.apply(Motion::WordRight, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &SelectWordLeft, window, cx| {
+                this.apply(Motion::SelectWordLeft, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &SelectWordRight, window, cx| {
+                this.apply(Motion::SelectWordRight, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &SelectToStart, window, cx| {
+                this.apply(Motion::SelectToStart, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &SelectToEnd, window, cx| {
+                this.apply(Motion::SelectToEnd, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &DeleteWordLeft, window, cx| {
+                this.apply(Motion::DeleteWordLeft, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &DeleteWordRight, window, cx| {
+                this.apply(Motion::DeleteWordRight, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &DeleteToStart, window, cx| {
+                this.apply(Motion::DeleteToStart, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &DeleteToEnd, window, cx| {
+                this.apply(Motion::DeleteToEnd, window, cx)
+            }))
             .on_action(cx.listener(Self::show_character_palette))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::cut))
@@ -875,5 +943,417 @@ impl Render for TextInput {
 impl Focusable for TextInput {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
+    }
+}
+
+/// Moves the selection's moving end (the caret) to `offset`, keeping the other end where
+/// it is: the new range, and whether the caret is now at its start.
+fn extend(range: Range<usize>, reversed: bool, offset: usize) -> (Range<usize>, bool) {
+    let anchor = if reversed { range.end } else { range.start };
+    if offset < anchor {
+        (offset..anchor, true)
+    } else {
+        (anchor..offset, false)
+    }
+}
+
+/// The word and line keys, as `TextInput::apply` takes them.
+#[derive(Clone, Copy, Debug)]
+enum Motion {
+    /// ⌥←: to the start of this word, or the one before.
+    WordLeft,
+    /// ⌥→: to the end of this word, or the one after.
+    WordRight,
+    /// ⇧⌥← / ⇧⌥→: the selection grows or shrinks by a word.
+    SelectWordLeft,
+    SelectWordRight,
+    /// ⇧⌘← / ⇧⌘→ (⇧Home / ⇧End): select to the start / the end.
+    SelectToStart,
+    SelectToEnd,
+    /// ⌥⌫ / ⌥⌦: delete the word before / after the caret.
+    DeleteWordLeft,
+    DeleteWordRight,
+    /// ⌘⌫ / ⌘⌦: delete to the start / the end.
+    DeleteToStart,
+    DeleteToEnd,
+}
+
+/// What a `Motion` does to a field.
+#[derive(Debug, PartialEq)]
+enum Edit {
+    /// The caret goes here, with nothing selected.
+    MoveTo(usize),
+    /// The caret goes here, the selection's other end stays.
+    SelectTo(usize),
+    /// This text goes.
+    Remove(Range<usize>),
+    /// A delete back with nothing before the caret: as Backspace there, the parent decides
+    /// (a pill comes back as text, a line joins the one above).
+    AtStart,
+    Nothing,
+}
+
+/// A field's text and selection, without the view, to work out what a key does.
+struct Caret<'a> {
+    text: &'a str,
+    selected: Range<usize>,
+    cursor: usize,
+    /// A password is one word, as on the Mac: word keys never show how it is made up.
+    secret: bool,
+}
+
+impl Caret<'_> {
+    fn edit(&self, motion: Motion) -> Edit {
+        let selected = !self.selected.is_empty();
+        let len = self.text.len();
+        match motion {
+            // A selection gives way at the side the key points to, then the caret moves
+            // on from there, as on the Mac.
+            Motion::WordLeft => {
+                let from = if selected {
+                    self.selected.start
+                } else {
+                    self.cursor
+                };
+                Edit::MoveTo(self.word_start(from))
+            }
+            Motion::WordRight => {
+                let from = if selected {
+                    self.selected.end
+                } else {
+                    self.cursor
+                };
+                Edit::MoveTo(self.word_end(from))
+            }
+            Motion::SelectWordLeft => Edit::SelectTo(self.word_start(self.cursor)),
+            Motion::SelectWordRight => Edit::SelectTo(self.word_end(self.cursor)),
+            Motion::SelectToStart => Edit::SelectTo(0),
+            Motion::SelectToEnd => Edit::SelectTo(len),
+            // Deleting with a selection takes just the selection.
+            _ if selected => Edit::Remove(self.selected.clone()),
+            Motion::DeleteWordLeft | Motion::DeleteToStart if self.cursor == 0 => Edit::AtStart,
+            Motion::DeleteWordRight | Motion::DeleteToEnd if self.cursor == len => Edit::Nothing,
+            Motion::DeleteWordLeft => Edit::Remove(self.word_start(self.cursor)..self.cursor),
+            Motion::DeleteWordRight => Edit::Remove(self.cursor..self.word_end(self.cursor)),
+            Motion::DeleteToStart => Edit::Remove(0..self.cursor),
+            Motion::DeleteToEnd => Edit::Remove(self.cursor..len),
+        }
+    }
+
+    fn word_start(&self, offset: usize) -> usize {
+        if self.secret {
+            0
+        } else {
+            word_start(self.text, offset)
+        }
+    }
+
+    fn word_end(&self, offset: usize) -> usize {
+        if self.secret {
+            self.text.len()
+        } else {
+            word_end(self.text, offset)
+        }
+    }
+}
+
+/// The start of the word at or before `offset`: back over spaces and punctuation, then
+/// over the word. Always a grapheme boundary.
+fn word_start(text: &str, offset: usize) -> usize {
+    let words = word_map(text);
+    let mut i = words.iter().take_while(|(at, _)| *at < offset).count();
+    while i > 0 && !words[i - 1].1 {
+        i -= 1;
+    }
+    while i > 0 && words[i - 1].1 {
+        i -= 1;
+    }
+    words.get(i).map_or(0, |(at, _)| *at)
+}
+
+/// The end of the word at or after `offset`: on over spaces and punctuation, then over
+/// the word. Always a grapheme boundary.
+fn word_end(text: &str, offset: usize) -> usize {
+    let words = word_map(text);
+    let mut i = words.iter().take_while(|(at, _)| *at < offset).count();
+    while i < words.len() && !words[i].1 {
+        i += 1;
+    }
+    while i < words.len() && words[i].1 {
+        i += 1;
+    }
+    words.get(i).map_or(text.len(), |(at, _)| *at)
+}
+
+/// Each grapheme's offset, and whether it is part of a word. Letters, digits and emoji
+/// are; spaces and punctuation (`@ . - _ +` in an address too) end one, as on the Mac, so
+/// ⌥→ stops at each part of `mira.kovac@northwind.studio`. An apostrophe between letters
+/// stays in its word ("don't").
+fn word_map(text: &str) -> Vec<(usize, bool)> {
+    let graphemes: Vec<(usize, char)> = text
+        .grapheme_indices(true)
+        .map(|(at, g)| (at, g.chars().next().unwrap_or(' ')))
+        .collect();
+    let mut words: Vec<(usize, bool)> = graphemes
+        .iter()
+        .map(|&(at, c)| (at, !c.is_whitespace() && !is_punctuation(c)))
+        .collect();
+    for i in 1..words.len().saturating_sub(1) {
+        if matches!(graphemes[i].1, '\'' | '’') && words[i - 1].1 && words[i + 1].1 {
+            words[i].1 = true;
+        }
+    }
+    words
+}
+
+/// Punctuation and the like, which ends a word. Letters and digits never are.
+fn is_punctuation(c: char) -> bool {
+    !c.is_alphanumeric()
+        && (c.is_ascii_punctuation()
+            || matches!(c,
+                // Latin-1: ¡ £ § « ° ± ¶ · » ¿ × ÷ and the like.
+                '\u{A1}'..='\u{BF}' | '\u{D7}' | '\u{F7}'
+                // Dashes, quotes, ellipsis and the rest of general punctuation.
+                | '\u{2010}'..='\u{205E}'
+                // Currency, arrows and maths.
+                | '\u{20A0}'..='\u{20CF}'
+                | '\u{2190}'..='\u{22FF}'
+                // CJK punctuation, and the full-width forms of the ASCII punctuation.
+                | '\u{3000}'..='\u{303F}'
+                | '\u{FF01}'..='\u{FF0F}'
+                | '\u{FF1A}'..='\u{FF20}'
+                | '\u{FF3B}'..='\u{FF40}'
+                | '\u{FF5B}'..='\u{FF65}'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The stops ⌥→ makes from the start, and ⌥← from the end.
+    fn stops(text: &str) -> (Vec<&str>, Vec<&str>) {
+        let mut right = Vec::new();
+        let mut at = 0;
+        while at < text.len() {
+            let next = word_end(text, at);
+            assert!(next > at, "⌥→ stuck at {at} in {text:?}");
+            right.push(&text[..next]);
+            at = next;
+        }
+        let mut left = Vec::new();
+        let mut at = text.len();
+        while at > 0 {
+            let next = word_start(text, at);
+            assert!(next < at, "⌥← stuck at {at} in {text:?}");
+            left.push(&text[next..]);
+            at = next;
+        }
+        (right, left)
+    }
+
+    #[test]
+    fn words_in_plain_text() {
+        let (right, left) = stops("Lunch on Friday");
+        assert_eq!(right, ["Lunch", "Lunch on", "Lunch on Friday"]);
+        assert_eq!(left, ["Friday", "on Friday", "Lunch on Friday"]);
+    }
+
+    #[test]
+    fn spaces_between_words_are_skipped_whole() {
+        assert_eq!(word_end("one   two", 3), 9);
+        assert_eq!(word_start("one   two", 6), 0);
+        // Leading and trailing spaces.
+        assert_eq!(word_end("  hi  ", 0), 4);
+        assert_eq!(word_end("  hi  ", 4), 6);
+        assert_eq!(word_start("  hi  ", 6), 2);
+        assert_eq!(word_start("  hi  ", 2), 0);
+    }
+
+    #[test]
+    fn an_address_stops_at_each_part() {
+        let (right, left) = stops("mira.kovac@northwind.studio");
+        assert_eq!(
+            right,
+            [
+                "mira",
+                "mira.kovac",
+                "mira.kovac@northwind",
+                "mira.kovac@northwind.studio"
+            ]
+        );
+        assert_eq!(
+            left,
+            [
+                "studio",
+                "northwind.studio",
+                "kovac@northwind.studio",
+                "mira.kovac@northwind.studio"
+            ]
+        );
+        assert_eq!(word_end("first_last+tag@x-y.io", 0), 5);
+        assert_eq!(word_end("first_last+tag@x-y.io", 5), 10);
+        assert_eq!(word_end("first_last+tag@x-y.io", 10), 14);
+        assert_eq!(word_end("first_last+tag@x-y.io", 14), 16);
+    }
+
+    #[test]
+    fn punctuation_ends_a_word_and_is_skipped() {
+        let (right, _) = stops("Re: lunch, maybe?");
+        assert_eq!(
+            right,
+            ["Re", "Re: lunch", "Re: lunch, maybe", "Re: lunch, maybe?"]
+        );
+        assert_eq!(word_start("Re: lunch", 4), 0);
+        // Only punctuation: one step to either end.
+        assert_eq!(word_end("...", 0), 3);
+        assert_eq!(word_start("...", 3), 0);
+        // Dashes and quotes beyond ASCII.
+        assert_eq!(word_end("yes—no", 0), 3);
+        assert_eq!(word_end("«oui»", 0), "«oui".len());
+    }
+
+    #[test]
+    fn an_apostrophe_inside_a_word_stays_in_it() {
+        assert_eq!(word_end("don't go", 0), 5);
+        assert_eq!(word_end("it’s late", 0), "it’s".len());
+        assert_eq!(word_start("don't", 5), 0);
+        // Not between letters: punctuation.
+        assert_eq!(word_end("'quoted'", 0), 7);
+    }
+
+    #[test]
+    fn accents_emoji_and_other_scripts_stay_whole() {
+        // Composed and decomposed accents.
+        let (right, left) = stops("Café cafe\u{301} Zürich");
+        assert_eq!(
+            right,
+            ["Café", "Café cafe\u{301}", "Café cafe\u{301} Zürich"]
+        );
+        assert_eq!(
+            left,
+            ["Zürich", "cafe\u{301} Zürich", "Café cafe\u{301} Zürich"]
+        );
+        // An emoji (several code points) is a word, never split.
+        let text = "hi 👋🏽 there 👨‍👩‍👧";
+        let (right, _) = stops(text);
+        assert_eq!(right, ["hi", "hi 👋🏽", "hi 👋🏽 there", text]);
+        for (at, _) in text.char_indices() {
+            assert!(text.is_char_boundary(word_end(text, at)));
+            assert!(text.is_char_boundary(word_start(text, at)));
+        }
+        assert_eq!(stops("Привет мир").0, ["Привет", "Привет мир"]);
+        assert_eq!(stops("").0, Vec::<&str>::new());
+        assert_eq!(word_start("", 0), 0);
+        assert_eq!(word_end("", 0), 0);
+    }
+
+    fn caret(text: &str, selected: Range<usize>, cursor: usize) -> Caret<'_> {
+        Caret {
+            text,
+            selected,
+            cursor,
+            secret: false,
+        }
+    }
+
+    #[test]
+    fn word_keys_move_from_the_caret() {
+        let text = "Lunch on Friday";
+        let at = |cursor| caret(text, cursor..cursor, cursor);
+        assert_eq!(at(7).edit(Motion::WordLeft), Edit::MoveTo(6));
+        assert_eq!(at(6).edit(Motion::WordLeft), Edit::MoveTo(0));
+        assert_eq!(at(0).edit(Motion::WordLeft), Edit::MoveTo(0));
+        assert_eq!(at(7).edit(Motion::WordRight), Edit::MoveTo(8));
+        assert_eq!(at(8).edit(Motion::WordRight), Edit::MoveTo(15));
+        assert_eq!(at(15).edit(Motion::WordRight), Edit::MoveTo(15));
+        assert_eq!(at(7).edit(Motion::SelectWordLeft), Edit::SelectTo(6));
+        assert_eq!(at(7).edit(Motion::SelectWordRight), Edit::SelectTo(8));
+        assert_eq!(at(7).edit(Motion::SelectToStart), Edit::SelectTo(0));
+        assert_eq!(at(7).edit(Motion::SelectToEnd), Edit::SelectTo(15));
+    }
+
+    #[test]
+    fn a_selection_gives_way_at_the_side_the_key_points_to() {
+        // "on" selected, the caret at either end.
+        let text = "Lunch on Friday";
+        for cursor in [6, 8] {
+            let c = caret(text, 6..8, cursor);
+            assert_eq!(c.edit(Motion::WordLeft), Edit::MoveTo(0));
+            assert_eq!(c.edit(Motion::WordRight), Edit::MoveTo(15));
+            // Deleting takes the selection, nothing more.
+            for motion in [
+                Motion::DeleteWordLeft,
+                Motion::DeleteWordRight,
+                Motion::DeleteToStart,
+                Motion::DeleteToEnd,
+            ] {
+                assert_eq!(c.edit(motion), Edit::Remove(6..8));
+            }
+        }
+        // Inside a word, ⌥← and ⌥→ go to its own ends.
+        let c = caret(text, 1..3, 3);
+        assert_eq!(c.edit(Motion::WordLeft), Edit::MoveTo(0));
+        assert_eq!(c.edit(Motion::WordRight), Edit::MoveTo(5));
+    }
+
+    #[test]
+    fn delete_keys_take_a_word_or_the_rest_of_the_line() {
+        let text = "mira.kovac@north";
+        let at = |cursor| caret(text, cursor..cursor, cursor);
+        assert_eq!(at(16).edit(Motion::DeleteWordLeft), Edit::Remove(11..16));
+        assert_eq!(at(11).edit(Motion::DeleteWordLeft), Edit::Remove(5..11));
+        assert_eq!(at(0).edit(Motion::DeleteWordRight), Edit::Remove(0..4));
+        assert_eq!(at(4).edit(Motion::DeleteWordRight), Edit::Remove(4..10));
+        assert_eq!(at(10).edit(Motion::DeleteToStart), Edit::Remove(0..10));
+        assert_eq!(at(10).edit(Motion::DeleteToEnd), Edit::Remove(10..16));
+        // At the end, nothing to delete forward.
+        assert_eq!(at(16).edit(Motion::DeleteWordRight), Edit::Nothing);
+        assert_eq!(at(16).edit(Motion::DeleteToEnd), Edit::Nothing);
+    }
+
+    #[test]
+    fn deleting_back_from_the_start_is_left_to_the_parent() {
+        // As Backspace there: a recipient field takes its last pill back as text, and
+        // never deletes it. With text after the caret, the parent leaves it be.
+        for text in ["", "next"] {
+            let c = caret(text, 0..0, 0);
+            assert_eq!(c.edit(Motion::DeleteWordLeft), Edit::AtStart);
+            assert_eq!(c.edit(Motion::DeleteToStart), Edit::AtStart);
+        }
+        // Not when something is selected: that goes, as typed text.
+        assert_eq!(
+            caret("next", 0..2, 0).edit(Motion::DeleteWordLeft),
+            Edit::Remove(0..2)
+        );
+    }
+
+    #[test]
+    fn a_password_is_one_word() {
+        let text = "correct horse.battery";
+        let at = |cursor| Caret {
+            text,
+            selected: cursor..cursor,
+            cursor,
+            secret: true,
+        };
+        assert_eq!(at(10).edit(Motion::WordLeft), Edit::MoveTo(0));
+        assert_eq!(at(10).edit(Motion::WordRight), Edit::MoveTo(text.len()));
+        assert_eq!(at(10).edit(Motion::DeleteWordLeft), Edit::Remove(0..10));
+        assert_eq!(
+            at(10).edit(Motion::DeleteWordRight),
+            Edit::Remove(10..text.len())
+        );
+        assert_eq!(at(10).edit(Motion::SelectWordLeft), Edit::SelectTo(0));
+    }
+
+    #[test]
+    fn a_selection_grows_and_shrinks_from_its_anchor() {
+        // Caret at 6 going right, then back past the anchor.
+        assert_eq!(extend(6..6, false, 8), (6..8, false));
+        assert_eq!(extend(6..8, false, 15), (6..15, false));
+        assert_eq!(extend(6..15, false, 0), (0..6, true));
+        assert_eq!(extend(0..6, true, 3), (3..6, true));
+        assert_eq!(extend(3..6, true, 9), (6..9, false));
+        assert_eq!(extend(6..9, false, 6), (6..6, false));
     }
 }

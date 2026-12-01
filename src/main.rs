@@ -711,6 +711,19 @@ mod tests {
                 "cmd-backspace",
                 "cmd-1",
                 "cmd-up",
+                // The fields' word and line keys.
+                "alt-left",
+                "alt-right",
+                "alt-shift-left",
+                "alt-shift-right",
+                "shift-cmd-left",
+                "shift-cmd-right",
+                "shift-home",
+                "shift-end",
+                "alt-backspace",
+                "alt-delete",
+                "cmd-delete",
+                "ctrl-e",
             ]
             .map(String::from),
         );
@@ -740,6 +753,19 @@ mod tests {
                 );
             }
         }
+        // A field in a sheet moves and deletes by word and line as anywhere else.
+        for (key, action) in [
+            ("alt-left", "text_input::WordLeft"),
+            ("alt-shift-right", "text_input::SelectWordRight"),
+            ("alt-backspace", "text_input::DeleteWordLeft"),
+            ("cmd-backspace", "text_input::DeleteToStart"),
+            ("shift-cmd-left", "text_input::SelectToStart"),
+        ] {
+            assert_eq!(
+                run(&keymap, &[shortcuts::MODAL, "TextInput"], &[key]),
+                [action]
+            );
+        }
         // Escape still closes the sheet.
         assert_eq!(
             run(&keymap, &[shortcuts::MODAL, "TextInput"], &["escape"]),
@@ -756,6 +782,40 @@ mod tests {
         assert_eq!(
             run(&keymap, &["Composer", "TextInput"], &["cmd-enter"]),
             ["nimbra::SendMail"]
+        );
+    }
+
+    #[test]
+    fn a_field_keeps_its_word_and_line_keys() {
+        // In the composer's fields and the search field, the field's own meaning wins:
+        // ⌘⌫ deletes to the start of the line there, and trashes only in the list.
+        let keymap = keymap();
+        for path in [
+            vec!["Mail", "Composer", "TextInput"],
+            vec!["Mail", "TextInput"],
+        ] {
+            for (key, action) in [
+                ("alt-left", "text_input::WordLeft"),
+                ("alt-right", "text_input::WordRight"),
+                ("alt-shift-left", "text_input::SelectWordLeft"),
+                ("alt-shift-right", "text_input::SelectWordRight"),
+                ("shift-cmd-left", "text_input::SelectToStart"),
+                ("shift-cmd-right", "text_input::SelectToEnd"),
+                ("shift-home", "text_input::SelectToStart"),
+                ("shift-end", "text_input::SelectToEnd"),
+                ("alt-backspace", "text_input::DeleteWordLeft"),
+                ("alt-delete", "text_input::DeleteWordRight"),
+                ("cmd-backspace", "text_input::DeleteToStart"),
+                ("cmd-delete", "text_input::DeleteToEnd"),
+                ("ctrl-e", "text_input::End"),
+                ("ctrl-a", "text_input::SelectAll"),
+            ] {
+                assert_eq!(run(&keymap, &path, &[key]), [action], "{key} in {path:?}");
+            }
+        }
+        assert_eq!(
+            run(&keymap, &["Mail"], &["cmd-backspace"]),
+            ["nimbra::Trash"]
         );
     }
 }
