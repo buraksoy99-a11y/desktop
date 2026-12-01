@@ -1872,7 +1872,7 @@ impl SettingsWindow {
                     .flex()
                     .flex_col()
                     .gap(dp(8.))
-                    .child(crate::ui::error_callout(t, &message))
+                    .child(crate::ui::error_callout(t, &message, None))
                     // Its action under it, at the end, as in the Add account sheet.
                     .children(fix.map(|(label, id)| {
                         let open_settings = state.fix == Fix::OpenSettings;

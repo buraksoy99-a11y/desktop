@@ -9,6 +9,7 @@
 use super::*;
 use crate::discover::Found;
 use crate::imap_mail::Credential;
+use crate::mail::AppPasswordProvider;
 use crate::servers::{Secret, Security, Server, Servers};
 use crate::settings::AccountRef;
 use crate::ui::error_callout;
@@ -49,7 +50,9 @@ pub(super) struct AccountSheet {
     slid: [(Option<std::time::Instant>, u64); 2],
     /// Waiting for Microsoft's sign-in in the browser (with `busy`).
     microsoft: bool,
-    error: Option<SharedString>,
+    error: Option<Problem>,
+    /// The "How?" link next to an app-password message: a Tab stop.
+    how: FocusHandle,
     /// Tells a finished check apart from one for an older attempt.
     attempt: u64,
     _subscriptions: Vec<gpui::Subscription>,
@@ -131,8 +134,14 @@ impl Nimbra {
                      cx: &mut Context<Self>| {
             match event {
                 InputEvent::Enter => this.account_sheet_continue(cx),
-                InputEvent::Tab => this.account_sheet_tab(&input, false, cx),
-                InputEvent::BackTab => this.account_sheet_tab(&input, true, cx),
+                InputEvent::Tab => {
+                    let from = input.read(cx).focus_handle(cx);
+                    this.account_sheet_tab(&from, false, cx)
+                }
+                InputEvent::BackTab => {
+                    let from = input.read(cx).focus_handle(cx);
+                    this.account_sheet_tab(&from, true, cx)
+                }
                 InputEvent::Changed => this.account_sheet_edited(cx),
                 _ => {}
             }
@@ -169,6 +178,7 @@ impl Nimbra {
             slid: [(None, 0); 2],
             microsoft: false,
             error: None,
+            how: cx.focus_handle(),
             attempt: 0,
             _subscriptions: subscriptions,
         });
@@ -193,14 +203,15 @@ impl Nimbra {
         cx.notify();
     }
 
-    /// Tab: the keyboard goes to the next field shown (from the last, back to the first).
-    fn account_sheet_tab(&mut self, from: &Entity<TextInput>, back: bool, cx: &mut Context<Self>) {
+    /// Tab: the keyboard goes to the next field shown, then the "How?" link when there is
+    /// one (from the last, back to the first).
+    fn account_sheet_tab(&mut self, from: &FocusHandle, back: bool, cx: &mut Context<Self>) {
         let Some(sheet) = &mut self.account_sheet else {
             return;
         };
-        let mut order = vec![&sheet.email, &sheet.password];
+        let mut inputs = vec![&sheet.email, &sheet.password];
         if sheet.manual {
-            order.extend([
+            inputs.extend([
                 &sheet.username,
                 &sheet.imap_host,
                 &sheet.imap_port,
@@ -208,12 +219,19 @@ impl Nimbra {
                 &sheet.smtp_port,
             ]);
         }
-        let Some(at) = order.iter().position(|input| *input == from) else {
+        let mut order: Vec<FocusHandle> = inputs
+            .into_iter()
+            .map(|input| input.read(cx).focus_handle(cx))
+            .collect();
+        if sheet.app_password().is_some() {
+            order.push(sheet.how.clone());
+        }
+        let Some(at) = order.iter().position(|focus| focus == from) else {
             return;
         };
         // Shift-Tab (`back`) goes to the field before, round from the first to the last.
         let step = if back { order.len() - 1 } else { 1 };
-        let next = order[(at + step) % order.len()].read(cx).focus_handle(cx);
+        let next = order[(at + step) % order.len()].clone();
         // The window the form is in takes it (see `focus`).
         if sheet.in_settings {
             sheet.focus = Some(next);
@@ -357,13 +375,18 @@ impl Nimbra {
                 servers,
                 why,
                 refused,
+                app_password,
             } => {
-                // Gmail's servers are right whatever the password: only the password is asked.
-                if !sheet.manual && !(refused && servers.is_gmail()) {
+                // Gmail's servers are right whatever the password, and so are those of a
+                // provider that wants an app password: only the password is asked.
+                if !sheet.manual && !(refused && (servers.is_gmail() || app_password.is_some())) {
                     fill(sheet, &servers, cx);
                     sheet.manual = true;
                 }
-                sheet.error = Some(why);
+                sheet.error = Some(Problem {
+                    text: why,
+                    app_password,
+                });
                 if refused {
                     sheet.retype_password(&mut self.pending_focus, cx);
                 }
@@ -376,7 +399,7 @@ impl Nimbra {
                     self.keep_imap_account(for_account, email, credential, servers, true, cx)
                     && let Some(sheet) = &mut self.account_sheet
                 {
-                    sheet.error = Some(error);
+                    sheet.error = Some(error.into());
                     cx.notify();
                 }
             }
@@ -454,7 +477,7 @@ impl Nimbra {
                 if let Err(error) = kept
                     && let Some(sheet) = &mut this.account_sheet
                 {
-                    sheet.error = Some(error);
+                    sheet.error = Some(error.into());
                 }
                 cx.notify();
             })
@@ -531,7 +554,7 @@ impl Nimbra {
                         match &mut this.account_sheet {
                             Some(sheet) if asked_in.is_some() => {
                                 sheet.busy = false;
-                                sheet.error = Some(error);
+                                sheet.error = Some(error.into());
                             }
                             _ => {
                                 this.status = Status::SignedOut;
@@ -940,7 +963,13 @@ impl Nimbra {
                             ))
                     })
                     .child(match &sheet.error {
-                        Some(error) => error_callout(t, error).into_any_element(),
+                        Some(error) => error_callout(
+                            t,
+                            &error.text,
+                            error
+                                .app_password
+                                .map(|provider| how_link(t, provider, &sheet.how, cx)),
+                        ),
                         None => meta(
                             match () {
                                 _ if sheet.microsoft => "Finish signing in with Microsoft in your browser…",
@@ -1003,11 +1032,13 @@ enum Checked {
     NoPassword,
     /// Nothing found: these guesses (imap. and smtp. of the domain) to start from.
     Unknown(Servers),
-    /// These servers did not take it (`refused`: the password), and why.
+    /// These servers did not take it (`refused`: the password), and why: with whose app
+    /// password it wants instead, when that is why.
     Failed {
         servers: Servers,
         why: SharedString,
         refused: bool,
+        app_password: Option<AppPasswordProvider>,
     },
     /// Both servers took it: the password as it is kept.
     Works(Servers, String),
@@ -1045,6 +1076,7 @@ fn failed(servers: Servers, error: &anyhow::Error, which: &str) -> Checked {
     Checked::Failed {
         why: explain(error, which, servers.is_gmail()),
         refused: refused(error),
+        app_password: app_password(error),
         servers,
     }
 }
@@ -1053,10 +1085,119 @@ fn refused(error: &anyhow::Error) -> bool {
     error.is::<mail::SignedOut>() || error.is::<crate::smtp::AuthFailed>()
 }
 
+/// Whose app password a refused sign-in wants, when that is why it was refused.
+fn app_password(error: &anyhow::Error) -> Option<AppPasswordProvider> {
+    error
+        .downcast_ref::<mail::NeedsAppPassword>()
+        .map(|needs| needs.0)
+}
+
+/// What to do when `provider`'s servers want an app password.
+fn use_app_password(provider: AppPasswordProvider) -> &'static str {
+    match provider {
+        AppPasswordProvider::Google => {
+            "Use an app password from your Google Account, not your Google password."
+        }
+        AppPasswordProvider::Yahoo => {
+            "Yahoo takes only an app password here, not your Yahoo password. Make one in Yahoo’s Account security settings and paste it in."
+        }
+        AppPasswordProvider::Aol => {
+            "AOL takes only an app password here, not your AOL password. Make one in AOL’s Account security settings and paste it in."
+        }
+    }
+}
+
+/// The help page on making an app password, at `provider`'s part.
+fn app_password_help(provider: AppPasswordProvider) -> String {
+    let part = match provider {
+        AppPasswordProvider::Google => "gmail",
+        AppPasswordProvider::Yahoo => "yahoo",
+        AppPasswordProvider::Aol => "aol",
+    };
+    format!("{APP_PASSWORD_HELP}#{part}")
+}
+
+const APP_PASSWORD_HELP: &str = "https://nimbra.me/help/app-passwords";
+
+/// "How?": opens the help page on making `provider`'s app password. A Tab stop, pressed
+/// with Space or Return.
+fn how_link(
+    t: &Theme,
+    provider: AppPasswordProvider,
+    focus: &FocusHandle,
+    cx: &mut Context<Nimbra>,
+) -> AnyElement {
+    let (bright, accent) = (t.text, t.violet);
+    let url = app_password_help(provider);
+    let open = url.clone();
+    div()
+        .id("account-app-password-help")
+        .key_context("AccountLink")
+        .track_focus(focus)
+        .flex_none()
+        .px(dp(4.))
+        .rounded(dp(5.))
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .text_size(dp(12.5))
+        .line_height(dp(18.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(accent)
+        .cursor_pointer()
+        .hover(move |s| s.text_color(bright).underline())
+        .focus(move |s| s.border_color(accent))
+        .child("How?")
+        .on_action(move |_: &LinkOpen, _, cx| cx.open_url(&open))
+        .on_action(cx.listener(|this, _: &LinkNext, _, cx| this.account_link_tab(false, cx)))
+        .on_action(cx.listener(|this, _: &LinkPrev, _, cx| this.account_link_tab(true, cx)))
+        .on_click(move |_, _, cx| cx.open_url(&url))
+        .into_any_element()
+}
+
+actions!(
+    account_link,
+    [
+        /// Tab on the Add account sheet's "How?" link: the first field.
+        LinkNext,
+        /// Shift-Tab on it: the field before.
+        LinkPrev,
+        /// Space or Return on it: open the help page.
+        LinkOpen,
+    ]
+);
+
+/// The keys of the Add account sheet's "How?" link, in its own context (the deepest, so
+/// Space and Return open it rather than page the reader or send the form).
+pub(crate) fn link_bindings() -> Vec<gpui::KeyBinding> {
+    let context = Some("AccountLink");
+    vec![
+        gpui::KeyBinding::new("tab", LinkNext, context),
+        gpui::KeyBinding::new("shift-tab", LinkPrev, context),
+        gpui::KeyBinding::new("space", LinkOpen, context),
+        gpui::KeyBinding::new("enter", LinkOpen, context),
+    ]
+}
+
+/// What the sheet says went wrong, and whose app password it wants, if that is why (the
+/// "How?" link is shown with it).
+struct Problem {
+    text: SharedString,
+    app_password: Option<AppPasswordProvider>,
+}
+
+impl<T: Into<SharedString>> From<T> for Problem {
+    fn from(text: T) -> Self {
+        Problem {
+            text: text.into(),
+            app_password: None,
+        }
+    }
+}
+
 /// A readable reason a server refused.
 fn explain(error: &anyhow::Error, which: &str, gmail: bool) -> SharedString {
-    if error.is::<mail::NeedsAppPassword>() {
-        "Use an app password from your Google Account, not your Google password.".into()
+    if let Some(provider) = app_password(error) {
+        use_app_password(provider).into()
     } else if refused(error) {
         // The server's own words, when it gave a reason ("enable IMAP first"). Gmail's add
         // nothing to this.
@@ -1101,7 +1242,22 @@ fn already_here(accounts: &[AccountRef], email: &str) -> Option<&'static str> {
     })
 }
 
+impl Nimbra {
+    /// Tab (`back`: Shift-Tab) on the "How?" link.
+    fn account_link_tab(&mut self, back: bool, cx: &mut Context<Self>) {
+        let Some(from) = self.account_sheet.as_ref().map(|s| s.how.clone()) else {
+            return;
+        };
+        self.account_sheet_tab(&from, back, cx);
+    }
+}
+
 impl AccountSheet {
+    /// Whose app password the message shown asks for (the "How?" link is shown).
+    fn app_password(&self) -> Option<AppPasswordProvider> {
+        self.error.as_ref().and_then(|error| error.app_password)
+    }
+
     /// Puts the keyboard in the password field, its text selected to type over.
     fn retype_password(
         &mut self,
@@ -1222,18 +1378,69 @@ mod tests {
         ));
     }
 
+    /// A refusal from `provider`'s IMAP and SMTP servers, as the engine gives them.
+    fn wants_app_password(provider: AppPasswordProvider, said: &str) -> [anyhow::Error; 2] {
+        let needs = mail::NeedsAppPassword(provider);
+        [
+            refusal(said).context(needs),
+            anyhow::Error::from(crate::smtp::AuthFailed).context(needs),
+        ]
+    }
+
     #[test]
     fn google_asking_for_an_app_password_says_so_in_its_own_words() {
-        let imap = refusal("Application-specific password required (Failure)")
-            .context(mail::NeedsAppPassword);
-        let smtp = anyhow::Error::from(crate::smtp::AuthFailed).context(mail::NeedsAppPassword);
-        for (error, which) in [(imap, "incoming (IMAP)"), (smtp, "outgoing (SMTP)")] {
+        let said = "Application-specific password required (Failure)";
+        for error in wants_app_password(AppPasswordProvider::Google, said) {
             assert!(refused(&error));
+            assert_eq!(app_password(&error), Some(AppPasswordProvider::Google));
             assert_eq!(
-                explain(&error, which, true),
+                explain(&error, "incoming (IMAP)", true),
                 "Use an app password from your Google Account, not your Google password."
             );
         }
+    }
+
+    #[test]
+    fn yahoo_and_aol_say_to_make_an_app_password() {
+        let said = "LOGIN failed";
+        for error in wants_app_password(AppPasswordProvider::Yahoo, said) {
+            assert!(refused(&error));
+            assert_eq!(app_password(&error), Some(AppPasswordProvider::Yahoo));
+            assert_eq!(
+                explain(&error, "incoming (IMAP)", false),
+                "Yahoo takes only an app password here, not your Yahoo password. Make one in Yahoo’s Account security settings and paste it in."
+            );
+        }
+        for error in wants_app_password(AppPasswordProvider::Aol, said) {
+            assert!(refused(&error));
+            assert_eq!(app_password(&error), Some(AppPasswordProvider::Aol));
+            assert_eq!(
+                explain(&error, "outgoing (SMTP)", false),
+                "AOL takes only an app password here, not your AOL password. Make one in AOL’s Account security settings and paste it in."
+            );
+        }
+    }
+
+    #[test]
+    fn how_opens_the_help_at_the_providers_part() {
+        assert_eq!(
+            app_password_help(AppPasswordProvider::Google),
+            "https://nimbra.me/help/app-passwords#gmail"
+        );
+        assert_eq!(
+            app_password_help(AppPasswordProvider::Yahoo),
+            "https://nimbra.me/help/app-passwords#yahoo"
+        );
+        assert_eq!(
+            app_password_help(AppPasswordProvider::Aol),
+            "https://nimbra.me/help/app-passwords#aol"
+        );
+    }
+
+    #[test]
+    fn a_refusal_for_another_reason_has_no_how_link() {
+        assert_eq!(app_password(&refusal("Invalid credentials")), None);
+        assert_eq!(app_password(&anyhow::Error::from(mail::Offline)), None);
     }
 
     #[test]

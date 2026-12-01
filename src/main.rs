@@ -477,6 +477,7 @@ pub fn apply_shortcuts(cx: &mut App) {
     cx.clear_key_bindings();
     input::bind_keys(cx);
     cx.bind_keys(app::compose_pill_bindings());
+    cx.bind_keys(app::account_link_bindings());
     cx.bind_keys(shortcuts::bindings(&shortcuts::current()));
     cx.bind_keys(fixed_bindings());
     cx.set_menus(app_menus());
