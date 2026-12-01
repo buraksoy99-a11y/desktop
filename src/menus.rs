@@ -1733,6 +1733,8 @@ impl Nimbra {
         if let Some(handle) = self.notice_window.take() {
             remove_popup(handle, cx);
         }
+        // The time to read it counts only while it is on screen.
+        self.notice_gen += 1;
         let (Some(toast), Some(frame)) = (toast, self.frame.map(|f| self.popup_frame(f))) else {
             return;
         };
@@ -1779,7 +1781,6 @@ impl Nimbra {
             return;
         };
         self.notice_window = Some(handle);
-        self.notice_gen += 1;
         let shown = self.notice_gen;
         cx.spawn(async move |this, cx| {
             cx.background_executor()
