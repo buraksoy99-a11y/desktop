@@ -1,6 +1,6 @@
 # Nimbra changelog
 
-## [Unreleased]
+## [0.1.20] - 2026-12-01
 
 ### Added
 - **Drag conversations to the sidebar.** Drag a conversation (or several picked ones) onto Inbox, All inboxes or an account to bring it back to the inbox, onto Done, Trash or Spam to move it there, onto Starred to star it, onto Snoozed to snooze it, or onto a label to add it. The place you drop on lights up, and Undo works as with the keys.
