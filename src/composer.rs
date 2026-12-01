@@ -589,7 +589,8 @@ impl Nimbra {
         cx: &mut Context<Self>,
     ) {
         self.menu = None;
-        if self.compose.is_some() || self.palette {
+        // Not under a sheet or dialog (⌘N, the Dock): it would open beneath it.
+        if self.compose.is_some() || self.palette || self.modal_open() {
             return;
         }
         let (to, s1) = self.new_field(Field::To, "name@example.com", cx);
@@ -745,15 +746,23 @@ impl Nimbra {
         cx.notify();
     }
 
+    /// Something is drawn over the composer's editor: "Save this draft?", or a sheet or
+    /// dialog over the main window while the composer is in it (`modal_open`).
+    pub(super) fn editor_covered(&self) -> bool {
+        self.compose_ask || (self.compose_host.is_none() && self.modal_open())
+    }
+
     /// Creates, fills, shows or hides the message editor to match the composer.
     pub(super) fn sync_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // While asking whether to save, the editor (a native view) steps aside so the
-        // question shows over the composer.
-        if self.compose_ask {
+        // The editor is a native view, drawn over everything GPUI draws and taking the
+        // keyboard from it: under a question, a sheet or a dialog it steps aside, so that
+        // shows whole and nothing typed there reaches the message.
+        if self.editor_covered() {
             if let Some(editor) = &self.editor {
                 editor.set_visible(false);
                 editor.blur();
             }
+            self.editor_keys = false;
             return;
         }
         let Some(serial) = self.compose.as_ref().filter(|c| c.rich).map(|c| c.serial) else {
@@ -936,6 +945,12 @@ impl Nimbra {
             EditorEvent::Format { session, state } => {
                 if let Some(composer) = self.compose.as_mut().filter(|c| c.serial == session) {
                     composer.format = state;
+                }
+            }
+            // Covered, it never takes the keyboard from what covers it.
+            EditorEvent::Focused if self.editor_covered() => {
+                if let Some(editor) = &self.editor {
+                    editor.blur();
                 }
             }
             EditorEvent::Focused => {

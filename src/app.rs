@@ -524,6 +524,10 @@ pub struct Nimbra {
     ask_return: Option<FocusHandle>,
     /// The editor had the keyboard at the last frame.
     editor_keys: bool,
+    /// A sheet or dialog was open over the main window at the last frame (`modal_open`).
+    modal_shown: bool,
+    /// What had the keyboard when it opened, which it gets back when it closes.
+    modal_return: Option<FocusHandle>,
     settings: crate::settings::Settings,
     /// What was copied last from a message's details, and when (shows "Copied").
     copied: Option<(String, std::time::Instant)>,
@@ -1295,6 +1299,8 @@ impl Nimbra {
             compose_ask: false,
             compose_ask_at: None,
             ask_return: None,
+            modal_shown: false,
+            modal_return: None,
             editor_window: None,
             editor_origin: Default::default(),
             signature_choices: Vec::new(),
@@ -1684,6 +1690,19 @@ impl Nimbra {
             })
             .detach();
         }
+        // NIMBRA_SCREEN=compose-account: a new message being written, then the Add account
+        // sheet over it, once the message editor is up (screenshots).
+        if screen == "compose-account" {
+            this.open_compose(ComposeKind::New, cx);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(2))
+                    .await;
+                this.update(cx, |this, cx| this.open_account_sheet(None, cx))
+                    .ok();
+            })
+            .detach();
+        }
         // NIMBRA_SCREEN=delete-label: deleting a label two accounts have, one picked.
         if screen == "delete-label" {
             this.confirm = Some(Ask::DeleteEveryLabel(
@@ -1778,6 +1797,52 @@ impl Nimbra {
     /// clicked keeps the system's keyboard, and typing would go there, even with the email
     /// hidden under the search panel. So the email gives it back, unless the message editor
     /// (a web view too) is what gets it.
+    /// A sheet or dialog is open over the main window's content (Add account or Sign in
+    /// again, a confirmation, New label). While it is, it alone takes the keyboard: the
+    /// window's shortcuts and the composer's keys are off (its key context is `shortcuts::MODAL`), and
+    /// the message editor, a native view that would draw over it and take the typing, steps
+    /// aside (`sync_editor`). When it closes, the keyboard goes back where it was.
+    pub(super) fn modal_open(&self) -> bool {
+        self.account_sheet_over_main() || self.confirm.is_some() || self.new_label.is_some()
+    }
+
+    /// Follows a sheet or dialog opening and closing over the main window (`modal_open`),
+    /// before the frame's focus is applied: on opening, remembers what had the keyboard
+    /// and, for a dialog with no field of its own, takes it to the window (out of the
+    /// editor or an email); on closing, gives it back, unless closing moved it on.
+    fn follow_modal(&mut self, window: &Window, cx: &App) {
+        let open = self.modal_open();
+        if open == self.modal_shown {
+            return;
+        }
+        self.modal_shown = open;
+        if open {
+            self.modal_return = window.focused(cx);
+            if self.pending_focus.is_none() {
+                self.pending_focus = Some(self.focus.clone());
+            }
+            return;
+        }
+        let Some(back) = self.modal_return.take() else {
+            return;
+        };
+        if self
+            .pending_focus
+            .as_ref()
+            .is_some_and(|f| *f != self.focus)
+        {
+            return;
+        }
+        if back == self.editor_focus {
+            // The message's text: the editor takes the keyboard again as it shows.
+            match self.compose.as_mut().filter(|c| c.rich) {
+                Some(composer) => composer.focus_body = true,
+                None => return,
+            }
+        }
+        self.pending_focus = Some(back);
+    }
+
     fn apply_focus(&self, focus: &FocusHandle, window: &mut Window) {
         window.focus(focus);
         if *focus != self.editor_focus {
@@ -3035,6 +3100,9 @@ impl Nimbra {
         // the window was (its draft kept), and its desk goes.
         self.sweep_desks(cx);
         let composing_elsewhere = self.compose.is_some() && self.compose_host.is_some();
+        if !composing_elsewhere {
+            self.follow_modal(window, cx);
+        }
         if !composing_elsewhere && let Some(focus) = self.pending_focus.take() {
             self.apply_focus(&focus, window);
         }
@@ -3233,7 +3301,9 @@ impl Nimbra {
         let enabled = self.menu_state();
         div()
             .id("nimbra")
-            .key_context(if self.compose.is_some() && !composing_elsewhere {
+            .key_context(if self.modal_open() {
+                crate::shortcuts::MODAL
+            } else if self.compose.is_some() && !composing_elsewhere {
                 "Composer"
             } else if self.pane == Pane::Sidebar {
                 "Mail Sidebar"
@@ -3339,7 +3409,7 @@ impl Nimbra {
                 if this.palette {
                     this.palette = false;
                     cx.notify();
-                } else if !this.visible().is_empty() {
+                } else if !this.visible().is_empty() && !this.modal_open() {
                     this.leave_sidebar(cx);
                     this.open_snooze(None, window, cx);
                 }
@@ -3454,8 +3524,11 @@ impl Nimbra {
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| this.open_settings(cx)))
             .on_action(cx.listener(|this, _: &CheckForUpdates, _, cx| this.check_for_updates(cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
-            .on_action(cx.listener(|this, _: &Back, _, cx| this.go_back(cx)))
-            .on_action(cx.listener(|this, _: &Forward, _, cx| this.go_forward(cx)))
+            // Not under a sheet or dialog: what it is about would change beneath it.
+            .when(!self.modal_open(), |d| {
+                d.on_action(cx.listener(|this, _: &Back, _, cx| this.go_back(cx)))
+                    .on_action(cx.listener(|this, _: &Forward, _, cx| this.go_forward(cx)))
+            })
             .on_action(cx.listener(|this, _: &Reload, _, cx| this.reload(cx)))
             .on_action(cx.listener(|this, _: &MenuReload, _, cx| this.reload(cx)))
             .on_action(|_: &HideWindow, window, _| crate::blur::set_visible(window, false))

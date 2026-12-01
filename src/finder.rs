@@ -447,7 +447,10 @@ impl Nimbra {
 
     /// / or ⌘F: the search panel.
     pub(super) fn focus_search(&mut self, cx: &mut Context<Self>) {
-        if self.compose.is_some() || matches!(self.status, Status::SignedOut | Status::SigningIn) {
+        if self.compose.is_some()
+            || self.modal_open()
+            || matches!(self.status, Status::SignedOut | Status::SigningIn)
+        {
             return;
         }
         self.menu = None;
