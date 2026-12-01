@@ -1,6 +1,6 @@
 # Nimbra changelog
 
-## [Unreleased]
+## [0.1.21] - 2026-12-01
 
 ### Fixed
 - **Notices stay with Nimbra.** A message such as "1 account(s) could not be checked" no longer pops up over other apps when a background check finishes. Notices wait until you're back in Nimbra, and one on screen goes away when you switch to another app. Thanks, [slukedev](https://github.com/slukedev).
