@@ -1,6 +1,6 @@
 # Nimbra changelog
 
-## [Unreleased]
+## [0.1.22] - 2026-12-01
 
 ### Fixed
 - **Address suggestions fit their list.** As you type in To, Cc or Bcc, the suggestions list is always as tall as the people in it, with no empty space under them and no one spilling out below.
