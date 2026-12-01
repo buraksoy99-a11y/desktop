@@ -508,6 +508,7 @@ impl Nimbra {
         let depth = self.listed().len().clamp(listing::PAGE, 500);
         let generation = self.account_gen;
         let stamp = self.tally.stamp();
+        let store = self.store.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = within(cx.background_executor(), async move {
@@ -523,7 +524,8 @@ impl Nimbra {
                 };
                 let wanted: &[String] = if count { &ids } else { &[] };
                 let synced = mailstore::sync(&*client, &db, wanted)?;
-                let page = mailstore::page(&*client, &db, view, label.as_deref(), None, depth)?;
+                let mut page = mailstore::page(&*client, &db, view, label.as_deref(), None, depth)?;
+                super::mailbox::screened(store.as_deref(), view, &mut page.rows);
                 let counts = match synced.counts {
                     Some(counts) => counts,
                     None if count && (need_labels || page.fetched) => client.counts(&ids),
@@ -608,9 +610,10 @@ impl Nimbra {
         self.pause_fills();
         cx.notify();
         let generation = self.account_gen;
+        let store = self.store.clone();
         cx.spawn(async move |this, cx| {
             let result = within(cx.background_executor(), async move {
-                let page = mailstore::page(
+                let mut page = mailstore::page(
                     &*client,
                     &db,
                     view,
@@ -618,6 +621,7 @@ impl Nimbra {
                     Some(&cursor),
                     KEPT_PAGE,
                 )?;
+                super::mailbox::screened(store.as_deref(), view, &mut page.rows);
                 let rows: Vec<Mail> = page
                     .rows
                     .into_iter()

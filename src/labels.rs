@@ -618,9 +618,7 @@ impl Nimbra {
         let leaves = inbox_like(self.mailbox);
         match target {
             MoveTarget::Spam => self.remove_selected(mail::Change::Spam, cx),
-            MoveTarget::Inbox => {
-                self.remove_selected(nimbra_core::listing::to_inbox(self.mailbox), cx)
-            }
+            MoveTarget::Inbox => self.move_to_inbox(cx),
             MoveTarget::Label(label_id) => {
                 // Labels are each account's own: without this it would be archived unlabelled.
                 let Some(account) = self.targets_account() else {
@@ -645,6 +643,129 @@ impl Nimbra {
                 }
             }
         }
+    }
+
+    /// Move to Inbox (from the menu or a drag). Out of Blocked it takes the label off as
+    /// well (`leave_blocked`), which the offline queue cannot keep: offline, it says so
+    /// instead of moving.
+    pub(super) fn move_to_inbox(&mut self, cx: &mut Context<Self>) {
+        let leaving = self
+            .targets()
+            .iter()
+            .any(|&index| self.blocked_to_leave(index).is_some());
+        if leaving && self.offline {
+            self.notice = Some(LEAVING_BLOCKED_OFFLINE.into());
+            cx.notify();
+            return;
+        }
+        self.remove_selected(nimbra_core::listing::to_inbox(self.mailbox), cx);
+    }
+
+    /// The Blocked label a move of row `index` to the inbox must take off too, or it would
+    /// be put straight back: when the open mailbox is that label or the thread carries it
+    /// (`blocking::label_to_leave`, asked of what is in memory rather than the disk).
+    pub(super) fn blocked_to_leave(&self, index: usize) -> Option<String> {
+        let label = self.blocked_label(index)?;
+        let mail = self.mails.get(index)?;
+        let from_label = match self.mailbox {
+            View::Label(at) => self.labels.get(at).is_some_and(|l| l.id == label),
+            _ => false,
+        };
+        (from_label || mail.labels.contains(&label)).then_some(label)
+    }
+
+    /// Moves the thread in row `index`, already taken off the list (`take_out_row`), out of
+    /// its account's Blocked label and into the inbox for good: its sender is unblocked in
+    /// the same change (`leave_blocked_now`), or the inbox would hide it and a sweep put it
+    /// back. Undo blocks them again (`block_again`). Refused, it is put back and the error
+    /// said.
+    pub(super) fn leave_blocked(&mut self, index: usize, label: String, cx: &mut Context<Self>) {
+        let (Some(client), Some(id)) = (
+            self.client_at(index),
+            self.mails.get(index).and_then(|m| m.id.clone()),
+        ) else {
+            return;
+        };
+        let account = self.account_of(&self.mails[index]).to_string();
+        self.mails[index].labels.retain(|l| *l != label);
+        let mail = self.mails[index].clone();
+        self.reflect(&account, &mail, mail::Change::Unarchive);
+        if let Some(db) = self.db_of(&account) {
+            db.relabel_soon(&id, vec!["INBOX".into()], vec![label.clone()]);
+        }
+        self.shifted.insert(self.mailbox);
+        self.left_blocked.insert(id.clone(), (label.clone(), None));
+        let store = self.store_of(&account);
+        let known = mail.sender_address.clone();
+        let working = self.writes.begin();
+        cx.spawn(async move |this, cx| {
+            let thread = id.clone();
+            let leave = label.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let _working = working;
+                    leave_blocked_now(&*client, store.as_deref(), &thread, &leave, &known)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.tally.touch(&account);
+                let error = match result {
+                    Ok(unblocked) => {
+                        match this.left_blocked.get_mut(&id) {
+                            Some(left) => left.1 = unblocked,
+                            // Undone while it was on its way: blocked again.
+                            None => {
+                                if let Some(address) = unblocked {
+                                    this.block_again(&account, address, cx);
+                                }
+                            }
+                        }
+                        return;
+                    }
+                    Err(error) => error,
+                };
+                // Refused: the kept mail and the list go back as they were.
+                this.left_blocked.remove(&id);
+                if let Some(db) = this.db_of(&account) {
+                    db.relabel_soon(&id, vec![label.clone()], vec!["INBOX".into()]);
+                }
+                if let Some(row) = this.row_of(&id, &account) {
+                    if !this.mails[row].labels.contains(&label) {
+                        this.mails[row].labels.push(label);
+                    }
+                    this.done[row] = false;
+                    if let Some(position) = this.history.iter().rposition(|i| *i == row) {
+                        this.forget_cleared(position, cx);
+                    }
+                }
+                if error.is::<mail::Offline>() {
+                    this.notice = Some(LEAVING_BLOCKED_OFFLINE.into());
+                    cx.notify();
+                } else {
+                    this.fail(error, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Undo of a move out of Blocked: its sender goes back on the account's block list
+    /// (and off the senders unblocked here).
+    pub(super) fn block_again(&self, account: &str, address: String, cx: &mut Context<Self>) {
+        let Some(store) = self.store_of(account) else {
+            return;
+        };
+        let working = self.writes.begin();
+        cx.background_executor()
+            .spawn(async move {
+                let _working = working;
+                if crate::blocking::set(&store, &address, true).is_err() {
+                    eprintln!("nimbra: could not save the blocked senders");
+                }
+            })
+            .detach();
     }
 
     /// The Blocked label of the account the thread in row `index` is from, if it has one.
@@ -693,14 +814,20 @@ impl Nimbra {
             return;
         };
         let label = self.blocked_label(index);
-        let unblock = self.sender_blocked(index);
-        if unblock {
-            if let Some(label) = label.clone() {
-                self.remove_label(index, label, cx);
+        if let Some(label) = label.clone().filter(|_| self.sender_blocked(index)) {
+            // Off the list, and the thread out of Blocked into the inbox, in one go.
+            if self.offline {
+                return refuse(self, "Unblocking needs a connection.", cx);
             }
-            self.move_selected(MoveTarget::Inbox, cx);
+            self.take_out_row(index, mail::Change::Unarchive);
+            self.leave_blocked(index, label, cx);
+            self.offer_undo(MOVED_UNBLOCKED, cx);
+            self.open_selected(cx);
             self.notice = Some(format!("Unblocked {name}").into());
-        } else if let Some(label) = label.clone() {
+            cx.notify();
+            return;
+        }
+        if let Some(label) = label.clone() {
             self.block_moved(label, &name, cx);
         }
         let meant = Some(self.meant_for(&[index]));
@@ -712,13 +839,7 @@ impl Nimbra {
                 .background_executor()
                 .spawn(async move {
                     let _working = working;
-                    if unblock {
-                        if !crate::blocking::set(&store, &address, false)? {
-                            anyhow::bail!("That sender has no address to block.");
-                        }
-                        return Ok(None);
-                    }
-                    crate::blocking::block(&*client, &store, &address).map(Some)
+                    crate::blocking::block(&*client, &store, &address)
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -727,8 +848,7 @@ impl Nimbra {
                 }
                 match result {
                     Err(error) => this.fail(error, cx),
-                    Ok(None) => {}
-                    Ok(Some((label, moved))) => {
+                    Ok((label, moved)) => {
                         if !had_label {
                             // Made just now: list it (the shown account's; another's is
                             // listed when it is next refreshed), then move the thread there.
@@ -780,7 +900,7 @@ impl Nimbra {
     /// Puts the label with this id (of the thread's own account) on the thread in that
     /// row, in its account. Shows in the shown account's label mailbox at once. With the
     /// label's name, says "Labelled" once it is done.
-    fn label_row(
+    pub(super) fn label_row(
         &mut self,
         index: usize,
         label_id: String,
@@ -926,7 +1046,154 @@ impl Nimbra {
 }
 
 /// Labels are each account's own, so one goes on one account's threads at a time.
+/// Moving a thread out of Blocked takes a label off it, which waits for no connection.
+const LEAVING_BLOCKED_OFFLINE: &str = "Moving out of Blocked needs a connection.";
+
+/// The Undo pill after a move out of Blocked, which unblocks the sender too.
+pub(super) const MOVED_UNBLOCKED: &str = "Moved to inbox. Sender unblocked.";
+
+/// Who a thread is blocked by (`blocking::blocks`): the sender of its latest message that
+/// is not the user's own, bare and lowercase.
+fn their_address(thread: &mail::Summary) -> Option<String> {
+    let own = |index: usize| {
+        thread
+            .message_labels
+            .get(index)
+            .is_some_and(|labels| labels.iter().any(|l| l == "SENT" || l == "DRAFT"))
+    };
+    thread
+        .senders
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(index, _)| !own(*index))
+        .map(|(_, sender)| mail::address_of(sender).trim().to_lowercase())
+        .filter(|address| mail::is_address(address))
+}
+
+/// Moves `thread` out of the Blocked label (`label`) into the inbox in one change, then
+/// unblocks its sender (`their_address`; `known`, the list row's sender, when the thread
+/// cannot be read): off the block list, and on the senders unblocked here, so a sweep never
+/// learns them again from their other mail still in Blocked. That holds for a thread in
+/// Blocked by its label alone too. What `blocking::unblock` does, in the other order: a
+/// move that fails (offline) leaves the list as it was. The address unblocked, if any.
+/// Blocking (network).
+pub(super) fn leave_blocked_now(
+    client: &mail::Client,
+    store: Option<&crate::store::Store>,
+    thread: &str,
+    label: &str,
+    known: &str,
+) -> anyhow::Result<Option<String>> {
+    let address = client
+        .summary(thread, false)
+        .ok()
+        .and_then(|summary| their_address(&summary))
+        .or_else(|| {
+            let known = mail::address_of(known).trim().to_lowercase();
+            mail::is_address(&known).then_some(known)
+        });
+    client.relabel(thread, &["INBOX"], &[label])?;
+    let (Some(store), Some(address)) = (store, address) else {
+        return Ok(None);
+    };
+    Ok(crate::blocking::set(store, &address, false)?.then_some(address))
+}
+
 pub(super) const ONE_ACCOUNT: &str =
     "A label belongs to one account: pick conversations from one account to label them.";
 
 use nimbra_core::listing::same_labels;
+
+#[cfg(test)]
+mod blocked_tests {
+    use super::*;
+    use nimbra_core::testing::Fake;
+
+    /// A thread from `sender` in the Blocked label (out of the inbox), at `at`.
+    fn blocked_thread(fake: &Fake, id: &str, sender: &str, label: &str, at: i64) {
+        let mut thread = Fake::thread(id, &[label], at);
+        thread.senders = vec![sender.into()];
+        thread.sender_address = sender.into();
+        fake.add(thread);
+    }
+
+    fn listed_in_inbox(client: &mail::Client, store: &crate::store::Store, id: &str) -> bool {
+        let summary = client.summary(id, false).unwrap();
+        let mut rows = vec![crate::data::Row::from_summary(summary)];
+        super::super::mailbox::screened(Some(store), View::Inbox, &mut rows);
+        rows.len() == 1
+    }
+
+    #[test]
+    fn moved_to_inbox_from_blocked_it_stays_there() {
+        let fake = Fake::new("me@example.com");
+        let client: Arc<mail::Client> = fake.clone();
+        let blocked = client.create_label(crate::blocking::LABEL).unwrap().id;
+        blocked_thread(&fake, "t", "spam@ads.example", &blocked, 20);
+        // Older mail of theirs is still in Blocked: a sweep would learn them from it.
+        blocked_thread(&fake, "old", "spam@ads.example", &blocked, 10);
+        let store = crate::store::Store::temp();
+        assert!(crate::blocking::set(&store, "spam@ads.example", true).unwrap());
+        assert_eq!(crate::blocking::sweep(&*client, &store), 0);
+
+        let unblocked = leave_blocked_now(&*client, Some(&store), "t", &blocked, "").unwrap();
+        assert_eq!(unblocked.as_deref(), Some("spam@ads.example"));
+        let labels = fake.labels_of("t");
+        assert!(labels.contains(&"INBOX".to_string()));
+        assert!(!labels.contains(&blocked));
+        // Not dropped from the inbox, and a sweep leaves it there.
+        assert!(listed_in_inbox(&*client, &store, "t"));
+        assert_eq!(crate::blocking::sweep(&*client, &store), 0);
+        assert!(fake.labels_of("t").contains(&"INBOX".to_string()));
+        assert!(listed_in_inbox(&*client, &store, "t"));
+        assert!(
+            !crate::blocking::load(&store)
+                .senders
+                .contains(&"spam@ads.example".to_string())
+        );
+
+        // Undo blocks them again.
+        assert!(crate::blocking::set(&store, "spam@ads.example", true).unwrap());
+        assert!(!listed_in_inbox(&*client, &store, "t"));
+    }
+
+    #[test]
+    fn a_thread_in_blocked_by_its_label_alone_is_not_learnt_back() {
+        let fake = Fake::new("me@example.com");
+        let client: Arc<mail::Client> = fake.clone();
+        let blocked = client.create_label(crate::blocking::LABEL).unwrap().id;
+        blocked_thread(&fake, "t", "news@shop.example", &blocked, 20);
+        blocked_thread(&fake, "old", "news@shop.example", &blocked, 10);
+        let store = crate::store::Store::temp();
+        // Not on the list: blocked by the label.
+        assert!(crate::blocking::load(&store).senders.is_empty());
+
+        let unblocked = leave_blocked_now(&*client, Some(&store), "t", &blocked, "").unwrap();
+        assert_eq!(unblocked.as_deref(), Some("news@shop.example"));
+        assert!(!fake.labels_of("t").contains(&blocked));
+        // The first sweep learns the label's senders, but not one unblocked here.
+        assert_eq!(crate::blocking::sweep(&*client, &store), 0);
+        assert!(crate::blocking::load(&store).senders.is_empty());
+        assert!(listed_in_inbox(&*client, &store, "t"));
+    }
+
+    #[test]
+    fn offline_nothing_moves() {
+        let fake = Fake::new("me@example.com");
+        let client: Arc<mail::Client> = fake.clone();
+        let blocked = client.create_label(crate::blocking::LABEL).unwrap().id;
+        blocked_thread(&fake, "t", "spam@ads.example", &blocked, 20);
+        let store = crate::store::Store::temp();
+        assert!(crate::blocking::set(&store, "spam@ads.example", true).unwrap());
+        fake.offline
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let result = leave_blocked_now(&*client, Some(&store), "t", &blocked, "spam@ads.example");
+        assert!(result.is_err_and(|e| e.is::<mail::Offline>()));
+        assert!(fake.labels_of("t").contains(&blocked));
+        // Still blocked, as it was.
+        let list = crate::blocking::load(&store);
+        assert!(list.senders.contains(&"spam@ads.example".to_string()));
+        assert!(list.unblocked.is_empty());
+    }
+}

@@ -413,11 +413,12 @@ impl Nimbra {
                                 db.page(view, label.as_deref(), None, listing::PAGE).ok()
                             })
                             .filter(|page| !page.rows.is_empty() || page.end);
-                        if let Some(page) = page {
+                        if let Some(mut page) = page {
                             found = true;
                             if let Some(next) = kept::next_token(!page.end, page.cursor) {
                                 pages.push((account.clone(), next));
                             }
+                            screened(Some(&store), view, &mut page.rows);
                             mails.extend(
                                 page.rows
                                     .into_iter()
@@ -429,7 +430,9 @@ impl Nimbra {
                             continue;
                         };
                         found = true;
-                        for mut mail in loaded(rows) {
+                        let mut rows = loaded(rows);
+                        screened(Some(&store), view, &mut rows);
+                        for mut mail in rows {
                             mail.refresh_time();
                             if account.is_some() {
                                 mail.account = account.clone();
@@ -638,8 +641,13 @@ impl Nimbra {
         let count_ids = listing::count_ids(self.labels.iter().map(|l| l.id.as_str()));
         let generation = self.account_gen;
         let stamp = self.tally.stamp();
+        let store = self.store.clone();
         cx.spawn(async move |this, cx| {
             let result = within(cx.background_executor(), async move {
+                // Read before the feed: what it brings into an inbox is screened with it.
+                let screen = inbox_like(view)
+                    .then(|| store.as_deref().map(crate::blocking::Screen::load))
+                    .flatten();
                 let synced = listing::sync(
                     &*client,
                     &start,
@@ -656,7 +664,7 @@ impl Nimbra {
                     counts,
                     page,
                 } = synced;
-                anyhow::Ok(((latest, updates, counts, page), label_id))
+                anyhow::Ok(((latest, updates, counts, page), label_id, screen))
             })
             .await;
             this.update(cx, |this, cx| {
@@ -669,7 +677,7 @@ impl Nimbra {
                     return;
                 }
                 match result {
-                    Ok(((latest, updates, counts, page), label_id)) => {
+                    Ok(((latest, updates, counts, page), label_id, screen)) => {
                         this.check_failures = 0;
                         this.synced_to.insert(this.record_for(view), latest);
                         this.checked.insert(this.record_for(view), asked);
@@ -695,6 +703,11 @@ impl Nimbra {
                         }
                         let mut list: Vec<Mail> = this.mails.clone();
                         listing::apply_updates(&mut list, updates, view, label_id.as_deref());
+                        // New mail from a blocked sender is screened (and moved away) by
+                        // the notification check, which may run after this: never listed.
+                        if let Some(screen) = &screen {
+                            screen.drop_rows(view, &mut list);
+                        }
                         this.install(list, cx);
                     }
                     Err(error) if error.is::<mail::HistoryExpired>() => this.fetch_inbox(cx),
@@ -902,6 +915,9 @@ impl Nimbra {
                     };
                     for mail in mails.iter_mut().flatten() {
                         mail.refresh_time();
+                    }
+                    if let Some(mails) = &mut mails {
+                        screened(Some(&store), view, mails);
                     }
                     let later = scheduled::list(&store);
                     let snoozed: Vec<Snooze> =
@@ -1884,9 +1900,10 @@ impl Nimbra {
         let syncs = view.syncs(label_id.as_deref());
         let generation = self.account_gen;
         let stamp = self.tally.stamp();
+        let store = self.store.clone();
         cx.spawn(async move |this, cx| {
             let result = within(cx.background_executor(), async move {
-                let page = listing::first_page(
+                let mut page = listing::first_page(
                     &*client,
                     view,
                     label_id.as_deref(),
@@ -1895,6 +1912,9 @@ impl Nimbra {
                     &known_labels,
                     count,
                 )?;
+                if let Some(store) = &store {
+                    crate::blocking::Screen::load(store).drop_threads(view, &mut page.threads);
+                }
                 // Rows are made here: each takes the local time and its formatting.
                 let threads: Vec<Mail> = page.threads.into_iter().map(Mail::from_summary).collect();
                 anyhow::Ok((
@@ -2082,7 +2102,15 @@ impl Nimbra {
                     .filter(|(mail, done)| !**done && self.account_of(mail) == id)
                     .count();
                 let db = self.db_of(&id);
-                (id, client, label, listing::all_inboxes_count(listed), db)
+                let store = self.store_of(&id);
+                (
+                    id,
+                    client,
+                    label,
+                    listing::all_inboxes_count(listed),
+                    db,
+                    store,
+                )
             })
             .collect();
         let inbox = view == View::ALL_INBOXES;
@@ -2118,11 +2146,11 @@ impl Nimbra {
             let mut pending: futures::stream::FuturesUnordered<_> = accounts
                 .into_iter()
                 .enumerate()
-                .map(|(order, (id, client, label, count, db))| {
+                .map(|(order, (id, client, label, count, db, store))| {
                     let account = id.clone();
                     let ids = counted.clone();
                     let listing = within(&executor, async move {
-                        let part = match db {
+                        let mut part = match db {
                             // Kept: the account's feed applied, then its kept rows.
                             Some(db)
                                 if nimbra_core::mailstore::stored_name(
@@ -2141,6 +2169,7 @@ impl Nimbra {
                                 count,
                             )?,
                         };
+                        screened(store.as_deref(), view, &mut part.0);
                         // The sidebar's counts of every account's mailboxes, while here.
                         Ok((part, client.counts(&ids)))
                     });
@@ -2691,6 +2720,14 @@ impl Nimbra {
         ) else {
             return;
         };
+        // Out of Blocked to the inbox: out of the label too, or it would be put back.
+        if change == mail::Change::Unarchive
+            && removed
+            && let Some(label) = self.blocked_to_leave(index)
+        {
+            self.leave_blocked(index, label, cx);
+            return;
+        }
         let account = self.account_of(&self.mails[index]).to_string();
         let mail = self.mails[index].clone();
         self.reflect(&account, &mail, change);
@@ -2978,6 +3015,7 @@ impl Nimbra {
                     labels.get(id)?.clone(),
                     page.clone(),
                     self.db_of(id),
+                    self.store_of(id),
                 ))
             })
             .collect();
@@ -2996,13 +3034,14 @@ impl Nimbra {
         cx.spawn(async move |this, cx| {
             let executor = cx.background_executor();
             let results = futures::future::join_all(asked.into_iter().map(
-                |(id, client, label, page, db)| {
+                |(id, client, label, page, db, store)| {
                     let from = (!from_top).then(|| page.clone());
                     let account = id.clone();
                     let listing = within(executor, async move {
                         more_of_account(
                             &*client,
                             db.as_deref(),
+                            store.as_deref(),
                             &account,
                             view.base(),
                             label.as_deref(),
@@ -3135,10 +3174,16 @@ impl Nimbra {
         let generation = self.account_gen;
         let query = self.query.clone();
         let asked = page.clone();
+        let store = self.store.clone();
         cx.spawn(async move |this, cx| {
             let result = within(cx.background_executor(), async move {
                 let page = (!from_top).then_some(page.as_str());
-                client.threads_page(view, label_id.as_deref(), count, page)
+                let (mut threads, next) =
+                    client.threads_page(view, label_id.as_deref(), count, page)?;
+                if let Some(store) = &store {
+                    crate::blocking::Screen::load(store).drop_threads(view, &mut threads);
+                }
+                anyhow::Ok((threads, next))
             })
             .await;
             this.update(cx, |this, cx| {
@@ -3305,9 +3350,11 @@ fn every_kept(
 /// One account's next page in every account's `view`, from `from` (the top when `None`):
 /// from its kept mail when the token is the store's, else from the server. Rows marked with
 /// the account. Blocking (network).
+#[allow(clippy::too_many_arguments)]
 fn more_of_account(
     client: &mail::Client,
     db: Option<&nimbra_core::mailstore::MailStore>,
+    store: Option<&crate::store::Store>,
     account: &str,
     view: View,
     label_id: Option<&str>,
@@ -3318,7 +3365,8 @@ fn more_of_account(
     if let (Some(db), Some(cursor)) = (db, kept)
         && nimbra_core::mailstore::stored_name(view, label_id).is_some()
     {
-        let page = nimbra_core::mailstore::page(client, db, view, label_id, cursor, count)?;
+        let mut page = nimbra_core::mailstore::page(client, db, view, label_id, cursor, count)?;
+        screened(store, view, &mut page.rows);
         let rows = page
             .rows
             .into_iter()
@@ -3331,10 +3379,11 @@ fn more_of_account(
         anyhow::bail!("the kept mail is not open");
     }
     let (threads, next) = client.threads_page(view, label_id, count, from)?;
-    let rows = threads
+    let mut rows = threads
         .into_iter()
         .map(|summary| listing::of_account::<Mail>(summary, account))
         .collect();
+    screened(store, view, &mut rows);
     Ok((rows, next))
 }
 
@@ -3429,6 +3478,24 @@ const LOOKAHEAD_SCREENS: f32 = 2.5;
 
 /// Whether the next page is due, with `left` points of list below its view and a view
 /// `view_h` points tall. Not before the list has a height: it would always look due.
+/// Drops what an account blocks from a page of an inbox (`crate::blocking::Screen`: the Blocked
+/// label and the blocked senders, from its store), so blocked mail never shows in one, not
+/// even for the moment before it is moved away. Any other mailbox, or no store, is left as
+/// it is. A page may come back shorter, even empty: where the next one starts is unchanged,
+/// and an empty list with more to come asks for it (`next_page_coming`). Blocking (disk).
+pub(super) fn screened<T: listing::Listed>(
+    store: Option<&crate::store::Store>,
+    view: View,
+    rows: &mut Vec<T>,
+) {
+    if let Some(store) = store
+        && inbox_like(view)
+        && !rows.is_empty()
+    {
+        crate::blocking::Screen::load(store).drop_rows(view, rows);
+    }
+}
+
 fn page_due(left: f32, view_h: f32) -> bool {
     view_h > 0. && left < view_h * LOOKAHEAD_SCREENS
 }
@@ -3454,6 +3521,52 @@ mod paging_tests {
         // Undone, it only leaves Trash: what Trash took it out of is forgotten instead.
         assert_eq!(reflected(mail::Change::Untrash).1, &[View::Trash]);
         assert!(reflected(mail::Change::MarkRead).1.is_empty());
+    }
+
+    fn row(id: &str, sender: &str) -> crate::data::Row {
+        crate::data::Row {
+            id: Some(id.into()),
+            sender_address: sender.into(),
+            labels: vec!["INBOX".into()],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn an_inbox_page_comes_without_blocked_senders_threads() {
+        let store = crate::store::Store::temp();
+        assert!(crate::blocking::set(&store, "Spam@Ads.example", true).unwrap());
+        let page = || {
+            vec![
+                row("a", "friend@example.com"),
+                row("b", "spam@ads.example"),
+                row("c", "Spam <spam@ads.example>"),
+            ]
+        };
+        let ids = |rows: &[crate::data::Row]| {
+            rows.iter().filter_map(|r| r.id.clone()).collect::<Vec<_>>()
+        };
+        for view in [View::Inbox, View::Primary, View::ALL_INBOXES] {
+            let mut rows = page();
+            screened(Some(&store), view, &mut rows);
+            assert_eq!(ids(&rows), ["a"], "{view:?}");
+        }
+        // Every page may be all blocked: it comes back empty, and paging goes on.
+        let mut rows = vec![row("b", "spam@ads.example")];
+        screened(Some(&store), View::Inbox, &mut rows);
+        assert!(rows.is_empty());
+        // Any other mailbox keeps them, and so does a list with no store.
+        let mut rows = page();
+        screened(Some(&store), View::AllMail, &mut rows);
+        assert_eq!(rows.len(), 3);
+        let mut rows = page();
+        screened(None, View::Inbox, &mut rows);
+        assert_eq!(rows.len(), 3);
+        // Unblocked, they are listed again.
+        assert!(crate::blocking::set(&store, "spam@ads.example", false).unwrap());
+        let mut rows = page();
+        screened(Some(&store), View::Inbox, &mut rows);
+        assert_eq!(rows.len(), 3);
     }
 
     #[test]

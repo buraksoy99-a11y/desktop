@@ -209,6 +209,10 @@ impl Nimbra {
         if targets.is_empty() {
             return;
         }
+        let unblocks = change == mail::Change::Unarchive
+            && targets
+                .iter()
+                .any(|&index| self.blocked_to_leave(index).is_some());
         for &index in &targets {
             self.recount(index, change);
             self.done[index] = true;
@@ -225,6 +229,7 @@ impl Nimbra {
         self.open_selected(cx);
         self.offer_undo(
             match change {
+                _ if unblocks => super::labels::MOVED_UNBLOCKED,
                 mail::Change::Trash => "Moved to trash",
                 mail::Change::Unarchive | mail::Change::NotSpam => "Moved to inbox",
                 mail::Change::Spam => "Reported as spam",
@@ -1136,6 +1141,27 @@ impl Nimbra {
 
     /// Takes one thread off the list and sends the change. Opens nothing.
     fn remove_row(&mut self, index: usize, change: mail::Change, cx: &mut Context<Self>) {
+        // Out of Blocked, its sender is unblocked too (`leave_blocked`): the pill says so.
+        let unblocks = change == mail::Change::Unarchive && self.blocked_to_leave(index).is_some();
+        self.take_out_row(index, change);
+        self.sync(index, change, true, cx);
+        self.offer_undo(
+            match change {
+                _ if unblocks => super::labels::MOVED_UNBLOCKED,
+                mail::Change::Trash => "Moved to trash",
+                mail::Change::Unarchive | mail::Change::NotSpam => "Moved to inbox",
+                mail::Change::Spam => "Reported as spam",
+                mail::Change::Untrash => "Restored",
+                _ => "Marked done",
+            },
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Takes one thread off the list, for Undo to bring back, as `change` will move it
+    /// (sent apart). The next row is selected in its place; nothing is opened.
+    pub(super) fn take_out_row(&mut self, index: usize, change: mail::Change) {
         let visible = self.visible();
         self.recount(index, change);
         self.done[index] = true;
@@ -1157,18 +1183,6 @@ impl Nimbra {
         if self.picked.len() < 2 {
             self.picked.clear();
         }
-        self.sync(index, change, true, cx);
-        self.offer_undo(
-            match change {
-                mail::Change::Trash => "Moved to trash",
-                mail::Change::Unarchive | mail::Change::NotSpam => "Moved to inbox",
-                mail::Change::Spam => "Reported as spam",
-                mail::Change::Untrash => "Restored",
-                _ => "Marked done",
-            },
-            cx,
-        );
-        cx.notify();
     }
 
     /// The message being sent or the discarded draft that `Z` would bring back.
@@ -1273,6 +1287,16 @@ impl Nimbra {
         if let Some(inverse) = change.inverse() {
             self.recount(index, inverse);
             self.sync(index, inverse, false, cx);
+        }
+        // Moved out of Blocked to the inbox: back in Blocked too (`leave_blocked`).
+        if let Some(thread) = self.mails[index].id.clone()
+            && let Some((label, unblocked)) = self.left_blocked.remove(&thread)
+        {
+            self.label_row(index, label, None, cx);
+            if let Some(address) = unblocked {
+                let account = self.account_of(&self.mails[index]).to_string();
+                self.block_again(&account, address, cx);
+            }
         }
     }
 
