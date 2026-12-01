@@ -4086,8 +4086,8 @@ dependencies = [
 
 [[package]]
 name = "nimbra-core"
-version = "0.1.20"
-source = "git+https://github.com/nimbra-mail/core?rev=2ba02b24567804018496be739d016d524837513f#2ba02b24567804018496be739d016d524837513f"
+version = "0.1.21"
+source = "git+https://github.com/nimbra-mail/core?tag=v0.1.21#ba67f692c82c958074f6075b054f6a9e1f3e79a3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
