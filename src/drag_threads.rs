@@ -123,7 +123,7 @@ impl Nimbra {
                     self.notice = Some("Already in the inbox.".into());
                     cx.notify();
                 } else {
-                    self.remove_selected(nimbra_core::listing::to_inbox(self.mailbox), cx);
+                    self.move_to_inbox(cx);
                 }
             }
             View::Done => {

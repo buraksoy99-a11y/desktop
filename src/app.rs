@@ -783,6 +783,9 @@ pub struct Nimbra {
     loading_more: bool,
     /// Threads moved out of the inbox to a label, so Undo can take the label off again.
     moved: HashMap<String, String>,
+    /// Threads moved out of Blocked to the inbox, with that label and the sender it
+    /// unblocked (once known), so Undo puts the label back and blocks them again.
+    left_blocked: HashMap<String, (String, Option<String>)>,
     /// A question waiting for a yes (delete forever, delete a label).
     confirm: Option<Ask>,
     /// What the label sheet is for.
@@ -1261,6 +1264,7 @@ impl Nimbra {
             body_failed: HashSet::new(),
             loading_more: false,
             moved: HashMap::new(),
+            left_blocked: HashMap::new(),
             confirm: None,
             label_sheet: LabelSheet::New { apply: true },
             new_label: None,
@@ -1793,10 +1797,6 @@ impl Nimbra {
         this
     }
 
-    /// Moves the keyboard to `focus`. GPUI's focus is its own: an email (a web view) that was
-    /// clicked keeps the system's keyboard, and typing would go there, even with the email
-    /// hidden under the search panel. So the email gives it back, unless the message editor
-    /// (a web view too) is what gets it.
     /// A sheet or dialog is open over the main window's content (Add account or Sign in
     /// again, a confirmation, New label). While it is, it alone takes the keyboard: the
     /// window's shortcuts and the composer's keys are off (its key context is `shortcuts::MODAL`), and
@@ -1843,6 +1843,10 @@ impl Nimbra {
         self.pending_focus = Some(back);
     }
 
+    /// Moves the keyboard to `focus`. GPUI's focus is its own: an email (a web view) that was
+    /// clicked keeps the system's keyboard, and typing would go there, even with the email
+    /// hidden under the search panel. So the email gives it back, unless the message editor
+    /// (a web view too) is what gets it.
     fn apply_focus(&self, focus: &FocusHandle, window: &mut Window) {
         window.focus(focus);
         if *focus != self.editor_focus {

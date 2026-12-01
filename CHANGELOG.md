@@ -9,6 +9,7 @@
 - **Yahoo and AOL ask for an app password.** When Yahoo or AOL turns down a password in Add account or Sign in again, Nimbra says to make an app password in that provider's Account security settings, with a **How?** link to the steps. Gmail's app password message gets the same link.
 
 ### Fixed
+- **Blocked mail stays out of your inbox.** Mail in the Blocked label, or from a sender you blocked, no longer shows in Inbox, All inboxes or a Split Inbox tab, not even for a moment before it's moved away, and it never notifies. Move to Inbox from Blocked takes the conversation out of Blocked and unblocks its sender, so it stays in the inbox; Undo blocks them again. Unblock does the same. Both need a connection, and say so when there's none.
 - **Sheets stay on top of the message you're writing.** With a message open, Add account, Sign in again, New label and confirmations now show whole over it, instead of the message's text covering the middle of the sheet. While one is open, everything you type goes to it: a password can no longer land in your draft, and keys like C or ⌘↵ no longer act on the window behind. When it closes, you're back where you were typing.
 
 ## [0.1.22] - 2026-12-01
