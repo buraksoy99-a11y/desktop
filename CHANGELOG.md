@@ -1,6 +1,6 @@
 # Nimbra changelog
 
-## [Unreleased]
+## [0.1.25] - 2026-12-03
 
 ### Added
 - **Bigger text for your emails only.** An **Aa** button beside Reply, Reply all and Forward over each message opens a slider, from a small A to a big A, with seven text sizes from Small to Largest (24 points). Only the emails' text changes: the list, the headers and the rest of the window keep their size. ⌘+ and ⌘- move the same slider (and say the size it's at), ⌘0 goes back to Default, and Settings › Appearance › Mail text size has the slider too. The View menu has Bigger Text, Smaller Text and Default Text Size.
