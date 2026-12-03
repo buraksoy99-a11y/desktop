@@ -2837,6 +2837,9 @@ impl Nimbra {
         let own_servers = servers.is_some();
         let gmail_password = servers.is_some_and(|s| s.is_gmail());
         let microsoft = self.is_microsoft(&self.account_id);
+        // No account yet, while Google's sign-in is closed to new accounts: Gmail comes in
+        // with an app password (`add_account::GOOGLE_SIGN_IN_FOR_NEW`).
+        let first_gmail = !add_account::GOOGLE_SIGN_IN_FOR_NEW && self.settings.accounts.is_empty();
         let (title, message, action): (&str, SharedString, Option<&str>) = match &self.status {
             Status::SignedOut if microsoft => (
                 "Sign in again",
@@ -2863,6 +2866,13 @@ impl Nimbra {
                  use an app password if the account has two-step sign-in."
                     .into(),
                 Some("Sign in"),
+            ),
+            Status::SignedOut if first_gmail => (
+                "Connect your inbox",
+                "Add Gmail with an app password from your Google Account, or any other \
+                 address. Your mail stays on this Mac, encrypted."
+                    .into(),
+                Some("Add Gmail"),
             ),
             Status::SignedOut => (
                 "Connect your inbox",
@@ -2917,9 +2927,11 @@ impl Nimbra {
                     button(t, ButtonKind::Primary, label, None)
                         .id("status-action")
                         .press_soft()
-                        .on_click(cx.listener(|this, _, _, cx| {
+                        .on_click(cx.listener(move |this, _, _, cx| {
                             if matches!(this.status, Status::Failed(_)) {
                                 this.try_again(cx);
+                            } else if first_gmail && this.status == Status::SignedOut {
+                                this.open_account_sheet_for_gmail(cx);
                             } else {
                                 this.sign_in(cx);
                             }
@@ -2933,12 +2945,56 @@ impl Nimbra {
                         button(t, ButtonKind::Secondary, "Use another address", None)
                             .id("status-other")
                             .press_soft()
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.open_account_sheet(None, cx)),
-                            ),
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open_account_sheet_for_address(cx)
+                            })),
                     )
                 })
                 .into_any_element()
+        });
+        // Under Add Gmail: Google's own sign-in, for a Google account that used it before
+        // (it takes no new place under Google's cap). While it waits on Google: a way out,
+        // as Google's page can be a dead end (its cap reached) that never comes back.
+        let (dim, bright, accent) = (t.text3, t.text, t.violet);
+        type OnClick = Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut App)>;
+        let quiet_link =
+            |id: &'static str, lead: &'static str, label: &'static str, on_click: OnClick| {
+                div()
+                    .pt(dp(4.))
+                    .flex()
+                    .gap(dp(4.))
+                    .text_size(dp(13.))
+                    .text_color(dim)
+                    .child(lead)
+                    .child(
+                        div()
+                            .id(id)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(accent)
+                            .cursor_pointer()
+                            .hover(move |s| s.text_color(bright).underline())
+                            .child(label)
+                            .on_click(on_click),
+                    )
+                    .into_any_element()
+            };
+        let google_link = (first_gmail && self.config.is_some()).then(|| match self.status {
+            Status::SignedOut => quiet_link(
+                "status-google",
+                "Signed in with Google before?",
+                "Use Google sign-in",
+                Box::new(cx.listener(|this, _, _, cx| this.sign_in(cx))),
+            ),
+            Status::SigningIn => quiet_link(
+                "status-app-password",
+                "Stuck on Google’s page?",
+                "Use an app password",
+                Box::new(cx.listener(|this, _, _, cx| {
+                    this.status = Status::SignedOut;
+                    this.open_account_sheet_for_gmail(cx);
+                })),
+            ),
+            _ => div().into_any_element(),
         });
         div()
             .flex_1()
@@ -2964,6 +3020,7 @@ impl Nimbra {
                     .into_any_element(),
             ))
             .children(action_row.map(|row| enter(3, row)))
+            .children(google_link.map(|link| enter(4, link)))
     }
 }
 
