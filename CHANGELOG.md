@@ -10,6 +10,7 @@
 - **New Gmail accounts use an app password for now.** While Google reviews Nimbra, its Sign in with Google is limited to a set number of people, so new Gmail accounts are added with an app password from your Google Account. The welcome screen's main button is **Add Gmail**, and the **Google** card in Add account opens the same short form: your address, the app password, and a **How?** link to the steps. Signed in with Google before? **Use Google sign-in** is still there, and accounts already signed in with Google keep working as they are.
 
 ### Fixed
+- **No more "offline" after a quiet spell.** Checking for mail or opening a message after Nimbra has sat idle for a while no longer fails as if you were offline: connections the server has already closed are dropped instead of reused (nimbra-core 0.1.22).
 - **Even spacing in Settings.** In a wide Settings window, a card whose text wraps onto two lines no longer runs into the gap under it, so a notice such as "Apple Contacts is not available on this Mac" sits as far below its card as every other card does.
 
 ## [0.1.23] - 2026-12-01
