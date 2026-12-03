@@ -47,6 +47,9 @@ impl Nimbra {
                             this.connection = Some(this.signed_in_again(client));
                             this.open_store(cx);
                         }
+                        // Given up on meanwhile (Use an app password, while it waited):
+                        // nothing to say when Google's page times out.
+                        Err(_) if this.status != Status::SigningIn => {}
                         Err(error) => {
                             this.status = Status::Failed(error.to_string().into());
                             cx.notify();

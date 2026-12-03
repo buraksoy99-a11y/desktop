@@ -5,6 +5,10 @@
 ### Added
 - **See and unblock blocked senders.** Settings › Privacy & Security › Blocked senders lists everyone you've blocked, by account, with **Unblock** beside each address, as on iPhone. Their mail already in the Blocked label stays there.
 
+### Changed
+- **A new look for Add account.** Add account opens on a welcome in Welcome's voice, as on iPhone: Google, Microsoft and a mail tile fanned out over a violet glow, the title *Add another inbox*, and each way in as a card that says what it covers (Google, Microsoft, or another address such as Zoho, iCloud, Fastmail or your own domain), with a turning arrow while Microsoft signs in. ↑ / ↓ or Tab move between the cards, and Return picks one. **Another address** opens the address and password form, with **Back**. Settings › Accounts › Add account shows the same cards.
+- **New Gmail accounts use an app password for now.** While Google reviews Nimbra, its Sign in with Google is limited to a set number of people, so new Gmail accounts are added with an app password from your Google Account. The welcome screen's main button is **Add Gmail**, and the **Google** card in Add account opens the same short form: your address, the app password, and a **How?** link to the steps. Signed in with Google before? **Use Google sign-in** is still there, and accounts already signed in with Google keep working as they are.
+
 ### Fixed
 - **Even spacing in Settings.** In a wide Settings window, a card whose text wraps onto two lines no longer runs into the gap under it, so a notice such as "Apple Contacts is not available on this Mac" sits as far below its card as every other card does.
 

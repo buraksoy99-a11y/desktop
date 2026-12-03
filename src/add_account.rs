@@ -3,8 +3,9 @@
 //! servers, checks that both take the password, and only then keeps the account. The same
 //! sheet asks for the password again when a server stops taking it. Microsoft accounts
 //! (Outlook.com, Microsoft 365) sign in with Microsoft in the browser instead, from its
-//! button or when the address is found to be one; so does Google, from its button or for a
-//! Google address with no password typed.
+//! card or when the address is found to be one; so does Google, from its card or for a
+//! Google address with no password typed. A new account starts at those cards (Google,
+//! Microsoft, another address); the form is behind the last.
 
 use super::*;
 use crate::discover::Found;
@@ -12,9 +13,9 @@ use crate::imap_mail::Credential;
 use crate::mail::AppPasswordProvider;
 use crate::servers::{Secret, Security, Server, Servers};
 use crate::settings::AccountRef;
-use crate::ui::error_callout;
+use crate::ui::{error_callout, primary_fill};
 
-/// Google's "G", in its colours, for the Continue with Google button. A PNG made from
+/// Google’s "G", in its colours, for the Add account cards. A PNG made from
 /// `assets/google.svg` (`rsvg-convert -h 64 assets/google.svg -o assets/google.png`): GPUI
 /// draws an SVG image with its red and blue swapped.
 static GOOGLE_LOGO: std::sync::LazyLock<Arc<gpui::Image>> = std::sync::LazyLock::new(|| {
@@ -24,6 +25,14 @@ static GOOGLE_LOGO: std::sync::LazyLock<Arc<gpui::Image>> = std::sync::LazyLock:
     ))
 });
 
+/// Whether a new Gmail account signs in with Google in the browser. Off while Google
+/// reviews Nimbra: until then Google lets at most 100 people ever grant it access, and
+/// that cap is nearly used up, so new Gmail accounts are added with an app password
+/// instead (`docs/accounts.md`, Gmail while Google reviews Nimbra). Accounts that signed
+/// in with Google before keep doing so, and can still choose it. Turn it on once Google
+/// has verified Nimbra.
+pub(super) const GOOGLE_SIGN_IN_FOR_NEW: bool = false;
+
 /// The open Add account sheet.
 pub(super) struct AccountSheet {
     /// Asking again for an account that is already here (its password stopped working).
@@ -32,6 +41,14 @@ pub(super) struct AccountSheet {
     pub(super) in_settings: bool,
     /// The field to put the keyboard in, for the window it is shown in to take.
     pub(super) focus: Option<FocusHandle>,
+    /// The first step, for a new account: Google, Microsoft or another address, as cards.
+    /// Another address shows the form, with Back.
+    choosing: bool,
+    /// The cards' Tab stops (Google, Microsoft, another address).
+    choices: [FocusHandle; 3],
+    /// The form is for Gmail with an app password (the Google card, while Google's own
+    /// sign-in is closed to new accounts).
+    gmail: bool,
     email: Entity<TextInput>,
     password: Entity<TextInput>,
     /// The server fields are shown: nothing was found, or the ones found did not work.
@@ -152,10 +169,13 @@ impl Nimbra {
         .into_iter()
         .map(|input| cx.subscribe(input, enter))
         .collect();
+        let choices = [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()];
+        // A new account starts at the cards, the first of them taking the keyboard.
+        let choosing = for_account.is_none();
         let focus = if for_account.is_some() {
             password.read(cx).focus_handle(cx)
         } else {
-            email.read(cx).focus_handle(cx)
+            choices[0].clone()
         };
         if !in_settings {
             self.pending_focus = Some(focus.clone());
@@ -164,6 +184,9 @@ impl Nimbra {
             for_account,
             in_settings,
             focus: in_settings.then_some(focus),
+            choosing,
+            choices,
+            gmail: false,
             email,
             password,
             manual,
@@ -198,6 +221,7 @@ impl Nimbra {
         });
         fill(sheet, &guess("ana@example.com"), cx);
         sheet.manual = true;
+        sheet.choosing = false;
         sheet.error =
             Some("Nimbra could not find this account’s servers. Check them above.".into());
         cx.notify();
@@ -223,7 +247,7 @@ impl Nimbra {
             .into_iter()
             .map(|input| input.read(cx).focus_handle(cx))
             .collect();
-        if sheet.app_password().is_some() {
+        if sheet.app_password().is_some() || sheet.gmail {
             order.push(sheet.how.clone());
         }
         let Some(at) = order.iter().position(|focus| focus == from) else {
@@ -340,11 +364,20 @@ impl Nimbra {
         };
         sheet.busy = false;
         match outcome {
-            Checked::Google if self.config.is_some() => {
-                self.close_account_sheet(cx);
-                self.add_google_account(cx);
+            Checked::Google => {
+                match google_without_password(GOOGLE_SIGN_IN_FOR_NEW, self.config.is_some()) {
+                    Ok(()) => {
+                        self.close_account_sheet(cx);
+                        self.add_google_account(cx);
+                    }
+                    Err(problem) => {
+                        sheet.error = Some(problem);
+                        sheet.retype_password(&mut self.pending_focus, cx);
+                        cx.notify();
+                    }
+                }
             }
-            Checked::Google | Checked::NoPassword => {
+            Checked::NoPassword => {
                 sheet.error = Some("Type the account’s password.".into());
                 sheet.retype_password(&mut self.pending_focus, cx);
                 cx.notify();
@@ -616,12 +649,73 @@ impl Nimbra {
         cx.notify();
     }
 
-    /// The sheet over the main window: a card with the title, Google, and the form.
+    /// The sheet over the main window. A new account starts at the cards under a welcome
+    /// in Welcome's voice (the fan of providers over its glow, the serif title); another
+    /// address shows the form, with Back. Signing in again shows only the form.
     pub(super) fn account_sheet_view(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(sheet) = self.account_sheet.as_ref().filter(|s| !s.in_settings) else {
             return div().into_any_element();
         };
         let asking_again = sheet.for_account.is_some();
+        let body = if sheet.choosing {
+            let title = if self.settings.accounts.is_empty() {
+                "Add an inbox"
+            } else {
+                "Add another inbox"
+            };
+            div()
+                .flex()
+                .flex_col()
+                .gap(dp(24.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(dp(12.))
+                        .pt(dp(10.))
+                        .child(div().pb(dp(12.)).child(provider_fan(t)))
+                        .child(serif(title, 32., t.text))
+                        .child(
+                            div()
+                                .max_w(dp(330.))
+                                .text_center()
+                                .text_size(dp(13.5))
+                                .line_height(dp(19.))
+                                .text_color(t.text2)
+                                .child(
+                                    "Nimbra signs in with your provider. Your mail stays on this Mac, encrypted.",
+                                ),
+                        ),
+                )
+                .child(self.account_choice_cards(t, t.hover, cx))
+                .child(
+                    div()
+                        .flex()
+                        .justify_center()
+                        .items_center()
+                        .gap(dp(6.))
+                        .child(icon("lock", 12., t.text3))
+                        .child(meta("Private by default.".to_string(), t.text3)),
+                )
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .gap(dp(14.))
+                .child(serif(
+                    match () {
+                        _ if asking_again => "Sign in again",
+                        _ if sheet.gmail => "Gmail",
+                        _ => "Another address",
+                    },
+                    28.,
+                    t.text,
+                ))
+                .when(!asking_again, |d| d.child(self.account_form_lede(t, cx)))
+                .child(self.account_fields(t, cx))
+                .children(self.google_sign_in_link(t, cx))
+        };
         div()
             .id("account-scrim")
             .absolute()
@@ -638,12 +732,10 @@ impl Nimbra {
             .child(
                 div()
                     .id("account-sheet")
+                    .relative()
                     .w(dp(480.))
-                    .flex()
-                    .flex_col()
-                    .gap(dp(14.))
-                    .p(dp(22.))
-                    .rounded(dp(18.))
+                    .p(dp(if sheet.choosing { 28. } else { 22. }))
+                    .rounded(dp(20.))
                     .bg(t.raised)
                     .border_1()
                     .border_color(t.border_strong)
@@ -654,38 +746,36 @@ impl Nimbra {
                         -10.,
                     )])
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(serif(
-                        if asking_again {
-                            "Sign in again"
-                        } else {
-                            "Add account"
-                        },
-                        28.,
-                        t.text,
-                    ))
-                    .when(!asking_again, |d| {
-                        d.child(self.google_button(t, cx).w_full())
-                            .when(self.microsoft.is_some(), |d| {
-                                d.child(self.microsoft_button(t, cx).w_full())
-                            })
-                            .child(meta(
-                                "Or any other address (Zoho, iCloud, Fastmail, your own domain):"
-                                    .to_string(),
-                                t.text3,
-                            ))
-                    })
-                    .child(self.account_fields(t, cx)),
+                    .child(body)
+                    .when(sheet.choosing, |d| {
+                        d.child(
+                            icon_button(t, "x")
+                                .id("account-close")
+                                .absolute()
+                                .top(dp(12.))
+                                .right(dp(12.))
+                                .press(t)
+                                .tooltip(tip(t.dark, "Close", "esc"))
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.close_account_sheet(cx)),
+                                ),
+                        )
+                    }),
             )
             .into_any_element()
     }
 
-    /// The form as Settings shows it, in its own cards: Google, then any other address.
+    /// The same steps as Settings shows them, in its own cards: the providers, then the
+    /// form for another address.
     pub(super) fn account_settings_page(
         &self,
         t: &Theme,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let card = |title: &str, detail: &str, body: AnyElement| {
+        let Some(sheet) = &self.account_sheet else {
+            return Vec::new();
+        };
+        let section = |title: &str, body: AnyElement| {
             div()
                 .flex()
                 .flex_col()
@@ -695,90 +785,58 @@ impl Nimbra {
                         .pl(dp(4.))
                         .child(overline(title.to_uppercase(), t.text3)),
                 )
+                .child(body)
+                .into_any_element()
+        };
+        if sheet.choosing {
+            let cancel = div()
+                .flex()
+                .items_center()
+                .justify_between()
                 .child(
                     div()
                         .flex()
-                        .flex_col()
-                        .gap(dp(14.))
-                        .p(dp(16.))
-                        .rounded(dp(14.))
-                        .bg(t.raised)
-                        .border_1()
-                        .border_color(t.border)
-                        .when(!detail.is_empty(), |d| {
-                            d.child(meta(detail.to_string(), t.text3))
-                        })
-                        .child(body),
+                        .items_center()
+                        .gap(dp(6.))
+                        .pl(dp(4.))
+                        .child(icon("lock", 12., t.text3))
+                        .child(meta("Private by default.".to_string(), t.text3)),
                 )
-                .into_any_element()
-        };
-        let mut cards = vec![card(
-            "Google",
-            "Gmail and Google Workspace. You sign in in your browser, with Google.",
-            self.google_button(t, cx).into_any_element(),
-        )];
-        if self.microsoft.is_some() {
-            cards.push(card(
-                "Microsoft",
-                "Outlook.com, Hotmail and Microsoft 365. You sign in in your browser, with Microsoft.",
-                self.microsoft_button(t, cx).into_any_element(),
-            ));
+                .child(
+                    button(t, ButtonKind::Ghost, "Cancel", None)
+                        .id("account-cancel")
+                        .press_soft()
+                        .on_click(cx.listener(|this, _, _, cx| this.close_account_sheet(cx))),
+                );
+            return vec![
+                section(
+                    "Add account",
+                    self.account_choice_cards(t, t.raised, cx)
+                        .into_any_element(),
+                ),
+                cancel.into_any_element(),
+            ];
         }
-        cards.push(card(
-            "Any other address",
-            "Zoho, iCloud, Fastmail, Yahoo, or your own domain. Nimbra finds the servers.",
-            self.account_fields(t, cx).into_any_element(),
-        ));
-        cards
-    }
-
-    /// Continue with Microsoft, with its four squares.
-    fn microsoft_button(&self, t: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
-        let square = |hex: u32| div().size(dp(7.5)).bg(gpui::rgb(hex));
-        let logo = div()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap(dp(1.))
-            .child(
-                div()
-                    .flex()
-                    .gap(dp(1.))
-                    .child(square(0xF25022))
-                    .child(square(0x7FBA00)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(dp(1.))
-                    .child(square(0x00A4EF))
-                    .child(square(0xFFB900)),
-            );
-        button(t, ButtonKind::Secondary, "Continue with Microsoft", None)
-            .id("account-microsoft")
-            .press_soft()
-            .justify_center()
-            .gap(dp(10.))
-            // The logo is added after the label: shown before it.
-            .flex_row_reverse()
-            .child(logo)
-            .on_click(cx.listener(|this, _, _, cx| this.continue_with_microsoft(cx)))
-    }
-
-    /// Continue with Google, with Google's logo.
-    fn google_button(&self, t: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
-        button(t, ButtonKind::Secondary, "Continue with Google", None)
-            .id("account-google")
-            .press_soft()
-            .justify_center()
-            .gap(dp(10.))
-            // The logo is added after the label: shown before it.
-            .flex_row_reverse()
-            .child(gpui::img(GOOGLE_LOGO.clone()).size(dp(16.)).flex_none())
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.close_account_sheet(cx);
-                this.add_google_account(cx);
-            }))
+        vec![section(
+            if sheet.gmail {
+                "Gmail"
+            } else {
+                "Another address"
+            },
+            div()
+                .flex()
+                .flex_col()
+                .gap(dp(14.))
+                .p(dp(16.))
+                .rounded(dp(14.))
+                .bg(t.raised)
+                .border_1()
+                .border_color(t.border)
+                .child(self.account_form_lede(t, cx))
+                .child(self.account_fields(t, cx))
+                .children(self.google_sign_in_link(t, cx))
+                .into_any_element(),
+        )]
     }
 
     /// Email, password, the servers when they are shown, what is happening, and the
@@ -944,7 +1002,10 @@ impl Nimbra {
             .flex_col()
             .gap(dp(14.))
                     .child(field("Email", &sheet.email))
-                    .child(field("Password", &sheet.password))
+                    .child(field(
+                        if sheet.gmail { "App password" } else { "Password" },
+                        &sheet.password,
+                    ))
                     .when(sheet.manual, |d| {
                         d.child(field("User name", &sheet.username))
                             .child(server_row(
@@ -968,6 +1029,8 @@ impl Nimbra {
                             &error.text,
                             error
                                 .app_password
+                                // The Gmail form has How? under its title already.
+                                .filter(|_| !sheet.gmail)
                                 .map(|provider| how_link(t, provider, &sheet.how, cx)),
                         ),
                         None => meta(
@@ -986,12 +1049,21 @@ impl Nimbra {
                             .justify_end()
                             .gap(dp(8.))
                             .child(
-                                button(t, ButtonKind::Ghost, "Cancel", None)
-                                    .id("account-cancel")
-                                    .press_soft()
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.close_account_sheet(cx)),
-                                    ),
+                                if asking_again {
+                                    button(t, ButtonKind::Ghost, "Cancel", None)
+                                        .id("account-cancel")
+                                        .press_soft()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.close_account_sheet(cx)
+                                        }))
+                                } else {
+                                    button(t, ButtonKind::Ghost, "Back", None)
+                                        .id("account-back")
+                                        .press_soft()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.back_to_account_choices(cx)
+                                        }))
+                                },
                             )
                             .child(if sheet.busy {
                                 // Dimmed, with no hover or press, until the check is done.
@@ -1046,6 +1118,20 @@ enum Checked {
 
 /// Runs off the main thread: discovery (unless the servers were typed), then a sign-in to
 /// each server.
+/// A Google address with no password typed: Google's sign-in in the browser (`Ok`), or
+/// the password asked for. While that sign-in is closed to new accounts (`open`), it is
+/// Google's app password, with the How? link.
+fn google_without_password(open: bool, set_up: bool) -> Result<(), Problem> {
+    match (open, set_up) {
+        (true, true) => Ok(()),
+        (false, _) => Err(Problem {
+            text: "Type an app password from your Google Account. Nimbra can’t use Google sign-in for new accounts yet.".into(),
+            app_password: Some(AppPasswordProvider::Google),
+        }),
+        (true, false) => Err("Type the account’s password.".into()),
+    }
+}
+
 fn find_and_check(email: &str, typed_password: &str, typed: Option<Servers>) -> Checked {
     let servers = match typed {
         Some(servers) => servers,
@@ -1119,15 +1205,15 @@ fn app_password_help(provider: AppPasswordProvider) -> String {
 
 const APP_PASSWORD_HELP: &str = "https://nimbra.me/help/app-passwords";
 
-/// "How?": opens the help page on making `provider`'s app password. A Tab stop, pressed
-/// with Space or Return.
+/// "How?": a small framed button that opens the help page on making `provider`'s app
+/// password. A Tab stop, pressed with Space or Return.
 fn how_link(
     t: &Theme,
     provider: AppPasswordProvider,
     focus: &FocusHandle,
     cx: &mut Context<Nimbra>,
 ) -> AnyElement {
-    let (bright, accent) = (t.text, t.violet);
+    let (lit, strong, accent) = (t.selected, t.border_strong, t.violet);
     let url = app_password_help(provider);
     let open = url.clone();
     div()
@@ -1135,22 +1221,193 @@ fn how_link(
         .key_context("AccountLink")
         .track_focus(focus)
         .flex_none()
-        .px(dp(4.))
-        .rounded(dp(5.))
+        .px(dp(9.))
+        .py(dp(2.))
+        .rounded(dp(7.))
+        .bg(t.hover)
         .border_1()
-        .border_color(gpui::transparent_black())
+        .border_color(strong)
         .text_size(dp(12.5))
         .line_height(dp(18.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(accent)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(t.text)
         .cursor_pointer()
-        .hover(move |s| s.text_color(bright).underline())
+        .hover(move |s| s.bg(lit))
+        .active(|s| s.opacity(0.72))
         .focus(move |s| s.border_color(accent))
         .child("How?")
         .on_action(move |_: &LinkOpen, _, cx| cx.open_url(&open))
         .on_action(cx.listener(|this, _: &LinkNext, _, cx| this.account_link_tab(false, cx)))
         .on_action(cx.listener(|this, _: &LinkPrev, _, cx| this.account_link_tab(true, cx)))
         .on_click(move |_, _, cx| cx.open_url(&url))
+        .into_any_element()
+}
+
+/// Microsoft's four squares, each `square` wide.
+fn microsoft_logo(square: f32) -> Div {
+    let tile = |hex: u32| div().size(dp(square)).bg(gpui::rgb(hex));
+    let row = |a: u32, b: u32| div().flex().gap(dp(1.)).child(tile(a)).child(tile(b));
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(dp(1.))
+        .child(row(0xF25022, 0x7FBA00))
+        .child(row(0x00A4EF, 0xFFB900))
+}
+
+/// Google, the mail glyph on the brand's colours and Microsoft, on raised tiles that
+/// overlap, over a violet and rose glow: what can be added, at a glance. The middle one
+/// sits higher and in front.
+fn provider_fan(t: &Theme) -> AnyElement {
+    const SIZE: f32 = 64.;
+    const OVERLAP: f32 = 14.;
+    const DROP: f32 = 10.;
+    let side_shadow = shadow(c(0x000000, if t.dark { 0.35 } else { 0.12 }), 8., 22., -4.);
+    let tile = |left: f32, top: f32, logo: AnyElement, front: bool| {
+        let tile = div()
+            .absolute()
+            .left(dp(left))
+            .size(dp(SIZE))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(dp(19.))
+            .border_1()
+            .border_color(t.border_strong)
+            .child(logo);
+        let tile = if front {
+            tile.bg(primary_fill(0.)).shadow(vec![
+                shadow(c(0x8b7cff, if t.dark { 0.55 } else { 0.4 }), 12., 56., -4.),
+                shadow(c(0xff7ab6, if t.dark { 0.3 } else { 0.22 }), 24., 80., -8.),
+            ])
+        } else {
+            tile.bg(t.raised).shadow(vec![side_shadow.clone()])
+        };
+        tile.top(dp(top)).into_any_element()
+    };
+    let step = SIZE - OVERLAP;
+    div()
+        .relative()
+        .flex_none()
+        .w(dp(SIZE + 2. * step))
+        .h(dp(SIZE + DROP))
+        // The front tile last, so it is drawn over the others.
+        .child(tile(
+            0.,
+            DROP,
+            gpui::img(GOOGLE_LOGO.clone())
+                .size(dp(28.))
+                .into_any_element(),
+            false,
+        ))
+        .child(tile(
+            2. * step,
+            DROP,
+            microsoft_logo(12.).into_any_element(),
+            false,
+        ))
+        .child(tile(
+            step,
+            0.,
+            icon("mail", 28., gpui::white()).into_any_element(),
+            true,
+        ))
+        .into_any_element()
+}
+
+/// A way to add an account: its logo on a tile, its name and what it covers, and a
+/// chevron (turning while it signs in). A Tab stop, chosen with Return or Space; the one
+/// with the keyboard looks as the one under the pointer does.
+#[allow(clippy::too_many_arguments)]
+fn provider_card(
+    t: &Theme,
+    fill: Hsla,
+    choice: Choice,
+    title: &str,
+    detail: &str,
+    logo: AnyElement,
+    working: bool,
+    disabled: bool,
+    focus: &FocusHandle,
+    cx: &mut Context<Nimbra>,
+) -> AnyElement {
+    let (lit, strong) = (t.selected, t.border_strong);
+    let end = if working {
+        icon("reload", 15., t.text3)
+            .with_animation(
+                "account-card-working",
+                Animation::new(Duration::from_millis(900)).repeat(),
+                |svg, delta| svg.with_transformation(Transformation::rotate(percentage(delta))),
+            )
+            .into_any_element()
+    } else {
+        icon("next", 15., t.text3).into_any_element()
+    };
+    div()
+        .id(("account-choice", choice.index()))
+        .key_context("AccountChoice")
+        .track_focus(focus)
+        .flex()
+        .items_center()
+        .gap(dp(14.))
+        .p(dp(14.))
+        .rounded(dp(16.))
+        .bg(fill)
+        .border_1()
+        .border_color(t.border)
+        .when(disabled, |d| d.opacity(0.5))
+        .when(!disabled, |d| {
+            d.cursor_pointer()
+                .hover(move |s| s.bg(lit).border_color(strong))
+                .active(|s| s.opacity(0.8))
+        })
+        .focus(move |s| s.bg(lit).border_color(strong))
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(dp(42.))
+                .rounded(dp(12.))
+                .bg(t.raised)
+                .border_1()
+                .border_color(t.border)
+                .child(logo),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(dp(0.))
+                .flex()
+                .flex_col()
+                .gap(dp(3.))
+                .child(
+                    div()
+                        .text_size(dp(14.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.text)
+                        .child(title.to_string()),
+                )
+                .child(meta(detail.to_string(), t.text3)),
+        )
+        .child(
+            div()
+                .flex_none()
+                .w(dp(18.))
+                .flex()
+                .justify_center()
+                .child(end),
+        )
+        .on_click(cx.listener(move |this, _, _, cx| this.choose_account(choice, cx)))
+        .on_action(cx.listener(move |this, _: &ChoicePick, _, cx| this.choose_account(choice, cx)))
+        .on_action(cx.listener(move |this, _: &ChoiceNext, _, cx| {
+            this.account_choice_step(choice, false, cx)
+        }))
+        .on_action(cx.listener(move |this, _: &ChoicePrev, _, cx| {
+            this.account_choice_step(choice, true, cx)
+        }))
         .into_any_element()
 }
 
@@ -1170,11 +1427,18 @@ actions!(
 /// Space and Return open it rather than page the reader or send the form).
 pub(crate) fn link_bindings() -> Vec<gpui::KeyBinding> {
     let context = Some("AccountLink");
+    let cards = Some("AccountChoice");
     vec![
         gpui::KeyBinding::new("tab", LinkNext, context),
         gpui::KeyBinding::new("shift-tab", LinkPrev, context),
         gpui::KeyBinding::new("space", LinkOpen, context),
         gpui::KeyBinding::new("enter", LinkOpen, context),
+        gpui::KeyBinding::new("tab", ChoiceNext, cards),
+        gpui::KeyBinding::new("down", ChoiceNext, cards),
+        gpui::KeyBinding::new("shift-tab", ChoicePrev, cards),
+        gpui::KeyBinding::new("up", ChoicePrev, cards),
+        gpui::KeyBinding::new("space", ChoicePick, cards),
+        gpui::KeyBinding::new("enter", ChoicePick, cards),
     ]
 }
 
@@ -1242,7 +1506,302 @@ fn already_here(accounts: &[AccountRef], email: &str) -> Option<&'static str> {
     })
 }
 
+/// A way to add an account, as the sheet's first step offers it.
+#[derive(Clone, Copy, PartialEq)]
+enum Choice {
+    Google,
+    Microsoft,
+    Other,
+}
+
+impl Choice {
+    /// Its place in `AccountSheet::choices`.
+    fn index(self) -> usize {
+        match self {
+            Choice::Google => 0,
+            Choice::Microsoft => 1,
+            Choice::Other => 2,
+        }
+    }
+}
+
+actions!(
+    account_choice,
+    [
+        /// Tab or ↓ on an Add account card: the next one.
+        ChoiceNext,
+        /// Shift-Tab or ↑ on it: the one before.
+        ChoicePrev,
+        /// Return or Space on it: choose it.
+        ChoicePick,
+    ]
+);
+
 impl Nimbra {
+    /// The cards shown, in order: Microsoft only where its sign-in is set up.
+    fn account_choices(&self) -> Vec<Choice> {
+        let mut choices = vec![Choice::Google];
+        if self.microsoft.is_some() {
+            choices.push(Choice::Microsoft);
+        }
+        choices.push(Choice::Other);
+        choices
+    }
+
+    /// Gives `focus` the keyboard in the window the sheet is shown in.
+    fn account_sheet_focus(&mut self, focus: FocusHandle) {
+        let Some(sheet) = &mut self.account_sheet else {
+            return;
+        };
+        if sheet.in_settings {
+            sheet.focus = Some(focus);
+        } else {
+            self.pending_focus = Some(focus);
+        }
+    }
+
+    /// Google and Microsoft sign in in the browser; another address shows the form.
+    fn choose_account(&mut self, choice: Choice, cx: &mut Context<Self>) {
+        let Some(sheet) = &mut self.account_sheet else {
+            return;
+        };
+        // One sign-in at a time: Microsoft's is waited for (or closed) first.
+        if sheet.busy {
+            return;
+        }
+        match choice {
+            Choice::Google if GOOGLE_SIGN_IN_FOR_NEW => {
+                self.close_account_sheet(cx);
+                self.add_google_account(cx);
+            }
+            Choice::Google => {
+                sheet.choosing = false;
+                sheet.gmail = true;
+                sheet.error = None;
+                sheet
+                    .email
+                    .update(cx, |input, cx| input.set_placeholder("you@gmail.com", cx));
+                sheet.password.update(cx, |input, cx| {
+                    input.set_placeholder("16 letters from Google", cx)
+                });
+                let email = sheet.email.read(cx).focus_handle(cx);
+                self.account_sheet_focus(email);
+                cx.notify();
+            }
+            Choice::Microsoft => self.continue_with_microsoft(cx),
+            Choice::Other => {
+                sheet.choosing = false;
+                sheet.error = None;
+                let email = sheet.email.read(cx).focus_handle(cx);
+                self.account_sheet_focus(email);
+                cx.notify();
+            }
+        }
+    }
+
+    /// Straight to the Gmail form (Add Gmail, on the first-run screen).
+    pub(super) fn open_account_sheet_for_gmail(&mut self, cx: &mut Context<Self>) {
+        self.open_account_sheet(None, cx);
+        self.choose_account(Choice::Google, cx);
+    }
+
+    /// Google's own sign-in, for an account that used it before (it takes no new place
+    /// under Google's cap): from the Gmail form's "Use Google sign-in".
+    fn use_google_sign_in(&mut self, cx: &mut Context<Self>) {
+        self.close_account_sheet(cx);
+        self.add_google_account(cx);
+    }
+
+    /// Straight to the form (Use another address, on the signed-out page).
+    pub(super) fn open_account_sheet_for_address(&mut self, cx: &mut Context<Self>) {
+        self.open_account_sheet(None, cx);
+        self.choose_account(Choice::Other, cx);
+    }
+
+    /// Back from the form to the cards: a fresh start, as the wrong way in was picked.
+    /// Everything typed goes (the password is not kept once the form is left, and the
+    /// address would be Microsoft's sign-in hint), the server fields are hidden again, and
+    /// a check under way is dropped.
+    fn back_to_account_choices(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &mut self.account_sheet else {
+            return;
+        };
+        sheet.choosing = true;
+        sheet.error = None;
+        for input in [
+            &sheet.email,
+            &sheet.password,
+            &sheet.username,
+            &sheet.imap_host,
+            &sheet.imap_port,
+            &sheet.smtp_host,
+            &sheet.smtp_port,
+        ] {
+            input.update(cx, |input, cx| input.set(String::new(), 0, cx));
+        }
+        sheet.manual = false;
+        sheet.imap_security = Security::Tls;
+        sheet.smtp_security = Security::Tls;
+        sheet.slid = [(None, 0); 2];
+        if sheet.gmail {
+            sheet.gmail = false;
+            sheet
+                .email
+                .update(cx, |input, cx| input.set_placeholder("you@example.com", cx));
+            sheet.password.update(cx, |input, cx| {
+                input.set_placeholder("Password or app password", cx)
+            });
+        }
+        if sheet.busy {
+            sheet.busy = false;
+            sheet.microsoft = false;
+            sheet.attempt += 1;
+        }
+        let first = sheet.choices[0].clone();
+        self.account_sheet_focus(first);
+        cx.notify();
+    }
+
+    /// Tab, Shift-Tab and the arrows on the cards: the next or the one before, round.
+    fn account_choice_step(&mut self, from: Choice, back: bool, cx: &mut Context<Self>) {
+        let choices = self.account_choices();
+        let Some(sheet) = &self.account_sheet else {
+            return;
+        };
+        let Some(at) = choices.iter().position(|&c| c == from) else {
+            return;
+        };
+        let step = if back { choices.len() - 1 } else { 1 };
+        let next = sheet.choices[choices[(at + step) % choices.len()].index()].clone();
+        self.account_sheet_focus(next);
+        cx.notify();
+    }
+
+    /// The cards, with what goes wrong or is waited for under them: the same over the
+    /// main window and in Settings. `fill` is the cards' own background.
+    fn account_choice_cards(&self, t: &Theme, fill: Hsla, cx: &mut Context<Self>) -> Div {
+        let Some(sheet) = &self.account_sheet else {
+            return div();
+        };
+        let cards = self
+            .account_choices()
+            .into_iter()
+            .map(|choice| {
+                let (title, detail, logo): (&str, &str, AnyElement) = match choice {
+                    Choice::Google => (
+                        "Google",
+                        if GOOGLE_SIGN_IN_FOR_NEW {
+                            "Gmail and Google Workspace. You sign in on Google’s page, in your browser."
+                        } else {
+                            "Gmail, with an app password from your Google Account."
+                        },
+                        gpui::img(GOOGLE_LOGO.clone())
+                            .size(dp(20.))
+                            .into_any_element(),
+                    ),
+                    Choice::Microsoft => (
+                        "Microsoft",
+                        "Outlook.com, Hotmail and Microsoft 365. You sign in on Microsoft’s page, in your browser.",
+                        microsoft_logo(9.).into_any_element(),
+                    ),
+                    Choice::Other => (
+                        "Another address",
+                        "Zoho, iCloud, Fastmail, Yahoo or your own domain. Nimbra finds the servers.",
+                        icon("mail", 19., t.violet).into_any_element(),
+                    ),
+                };
+                let working = choice == Choice::Microsoft && sheet.microsoft;
+                provider_card(
+                    t,
+                    fill,
+                    choice,
+                    title,
+                    detail,
+                    logo,
+                    working,
+                    sheet.busy && !working,
+                    &sheet.choices[choice.index()],
+                    cx,
+                )
+            });
+        let below = match &sheet.error {
+            Some(error) => Some(error_callout(t, &error.text, None)),
+            None if sheet.microsoft => Some(
+                meta(
+                    "Finish signing in with Microsoft in your browser…".to_string(),
+                    t.text3,
+                )
+                .into_any_element(),
+            ),
+            None => None,
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(dp(10.))
+            .children(cards)
+            .children(below)
+    }
+
+    /// What the form is for, under its title: another address's providers, or, for
+    /// Gmail, why it takes an app password, with How? (a Tab stop after the fields).
+    fn account_form_lede(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let Some(sheet) = &self.account_sheet else {
+            return div().into_any_element();
+        };
+        if !sheet.gmail {
+            return meta(
+                "Zoho, iCloud, Fastmail, Yahoo or your own domain. Nimbra finds the servers."
+                    .to_string(),
+                t.text3,
+            )
+            .into_any_element();
+        }
+        div()
+            .flex()
+            .items_start()
+            .gap(dp(6.))
+            .child(
+                div().flex_1().min_w(dp(0.)).child(meta(
+                    "While Google reviews Nimbra, add Gmail with an app password. It takes a minute, and needs 2-Step Verification on."
+                        .to_string(),
+                    t.text3,
+                )),
+            )
+            .child(how_link(t, AppPasswordProvider::Google, &sheet.how, cx))
+            .into_any_element()
+    }
+
+    /// Under the Gmail form: Google's own sign-in, for an account that used it before
+    /// (it takes no new place under Google's cap). Only where that sign-in is set up.
+    fn google_sign_in_link(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let sheet = self.account_sheet.as_ref()?;
+        if !sheet.gmail || self.config.is_none() {
+            return None;
+        }
+        let bright = t.text;
+        Some(
+            div()
+                .flex()
+                .justify_center()
+                .gap(dp(4.))
+                .text_size(dp(12.5))
+                .text_color(t.text3)
+                .child("Signed in with Google before?")
+                .child(
+                    div()
+                        .id("account-google-sign-in")
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(t.violet)
+                        .cursor_pointer()
+                        .hover(move |s| s.text_color(bright).underline())
+                        .child("Use Google sign-in")
+                        .on_click(cx.listener(|this, _, _, cx| this.use_google_sign_in(cx))),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// Tab (`back`: Shift-Tab) on the "How?" link.
     fn account_link_tab(&mut self, back: bool, cx: &mut Context<Self>) {
         let Some(from) = self.account_sheet.as_ref().map(|s| s.how.clone()) else {
@@ -1367,6 +1926,17 @@ mod tests {
             find_and_check("jo@outlook.com", "", None),
             Checked::OAuth("Microsoft")
         ));
+    }
+
+    #[test]
+    fn a_google_address_with_no_password_asks_for_an_app_password_while_sign_in_is_closed() {
+        assert!(google_without_password(true, true).is_ok());
+        let closed = google_without_password(false, true).unwrap_err();
+        assert_eq!(closed.app_password, Some(AppPasswordProvider::Google));
+        assert!(closed.text.contains("app password"));
+        // Not set up (a copy built without Google's client): the password, plainly.
+        let missing = google_without_password(true, false).unwrap_err();
+        assert_eq!(missing.app_password, None);
     }
 
     #[test]
