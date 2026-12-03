@@ -1,6 +1,6 @@
 # Nimbra changelog
 
-## [Unreleased]
+## [0.1.24] - 2026-12-03
 
 ### Added
 - **See and unblock blocked senders.** Settings › Privacy & Security › Blocked senders lists everyone you've blocked, by account, with **Unblock** beside each address, as on iPhone. Their mail already in the Blocked label stays there.
