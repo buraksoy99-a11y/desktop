@@ -47,6 +47,10 @@ pub(super) enum Fix {
     OpenSettings,
 }
 
+/// Whether this system has Apple Contacts. Elsewhere Settings says nothing about it: no
+/// Contacts section, no source in Profile Pictures, no mention when mail is cleared.
+pub(super) const ON_THIS_SYSTEM: bool = cfg!(target_os = "macos");
+
 /// What the Apple Contacts row in Settings › Privacy & Security shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Row {
@@ -365,11 +369,7 @@ pub(super) struct Prefs {
 }
 
 fn path() -> Option<std::path::PathBuf> {
-    let home = std::env::var_os("HOME")?;
-    Some(
-        std::path::PathBuf::from(home)
-            .join("Library/Application Support/Nimbra/apple-contacts.json"),
-    )
+    crate::folders::data_file("apple-contacts.json")
 }
 
 /// The switch as last saved: off when it never was. Blocking (disk).

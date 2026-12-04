@@ -1,4 +1,6 @@
 //! Nimbra — a mail client concept, mocked in GPUI with static data.
+// A release build on Windows is a window app: no console opens with it.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod about;
 mod app;
@@ -13,6 +15,7 @@ mod data;
 mod drag_scroll;
 mod editor;
 mod erase;
+mod folders;
 mod help;
 mod input;
 mod inspiration;
@@ -21,6 +24,7 @@ mod keyboard;
 mod listing;
 mod mail_views;
 mod notify;
+mod one_instance;
 mod pending;
 mod place;
 mod popup;
@@ -40,6 +44,8 @@ mod system;
 )]
 mod system_contacts;
 mod tally;
+#[cfg(target_os = "windows")]
+mod taskbar;
 mod theme;
 mod toast;
 mod tooltip;
@@ -51,6 +57,7 @@ mod webkeys;
 mod webview;
 mod when;
 mod window_frame;
+mod wording;
 
 // The engine, as it was before it moved to its own crate: `crate::mail` and the like.
 use nimbra_core::{
@@ -243,7 +250,7 @@ fn keep_frame(window: &mut gpui::Window, cx: &mut gpui::Context<Nimbra>) {
 /// The keys that stay as they are, whatever is changed in Settings › Shortcuts: Quit, copy,
 /// zoom, Escape, switching account. Every other key is in `shortcuts::TABLE`.
 pub fn fixed_bindings() -> Vec<KeyBinding> {
-    vec![
+    crate::shortcuts::unique(vec![
         // Copies text selected in the reader.
         KeyBinding::new("cmd-c", input::Copy, Some("Mail")),
         KeyBinding::new("ctrl-c", input::Copy, Some("Mail")),
@@ -281,7 +288,7 @@ pub fn fixed_bindings() -> Vec<KeyBinding> {
         // Escape belongs to the message editor while it has the keyboard (it closes its
         // link box). Its formatting and the composer's keys come from the table.
         KeyBinding::new("escape", gpui::NoAction, Some("Editor")),
-    ]
+    ])
 }
 
 /// The fixed keys a shortcut cannot take, each with what it does (the editor's own keys
@@ -499,6 +506,24 @@ pub fn apply_shortcuts(cx: &mut App) {
 }
 
 fn main() {
+    // A second launch brings the running Nimbra forward instead (Windows; a Mac never
+    // starts a second copy).
+    if !one_instance::claim() {
+        return;
+    }
+    // WebView2 draws in a child window, which a DirectComposition window covers: the reader
+    // and the editor would be blank. GPUI draws without it when this is set.
+    // WebView2 keeps its files in the app's cache folder, not next to the app.
+    #[cfg(target_os = "windows")]
+    // SAFETY: first thing in main, before any other thread exists.
+    unsafe {
+        std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "1");
+        if let Some(cache) = folders::cache() {
+            std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", cache.join("WebView2"));
+        }
+    }
+    // The engine's folders, before it opens anything.
+    folders::install();
     // Before any window builds its pipelines.
     erase::install();
     quitting::install();
@@ -630,9 +655,16 @@ fn main() {
                     wallpaper::install(window);
                     // Hovers and the pointer follow it with another app in front too.
                     blur::track_pointer_always(window);
-                    // The red close button hides the window too, instead of quitting.
-                    window.on_window_should_close(cx, |window, _| {
-                        blur::set_visible(window, false);
+                    // On a Mac the red close button hides the window, as ⌘W does: the Dock
+                    // brings it back. Elsewhere there is nothing to bring it back from, so
+                    // the close button quits, the same way as Ctrl+Q (what has to be
+                    // finished first still is: `Nimbra::finish_before_quit`).
+                    window.on_window_should_close(cx, |window, cx| {
+                        if cfg!(target_os = "macos") {
+                            blur::set_visible(window, false);
+                        } else {
+                            cx.quit();
+                        }
                         false
                     });
                     let view = cx.new(Nimbra::new);

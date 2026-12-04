@@ -461,8 +461,9 @@ impl Nimbra {
         }))
     }
 
-    /// Sidebar toggle, back and forward, sitting beside the traffic lights (reload is at
-    /// the sidebar's other end, `reload_control`). Drawn above the panes.
+    /// Sidebar toggle, back and forward, sitting beside the traffic lights on a Mac and at
+    /// the sidebar's left elsewhere (reload is at the sidebar's other end,
+    /// `reload_control`). Drawn above the panes.
     pub(super) fn window_controls(
         &self,
         t: &Theme,
@@ -483,10 +484,16 @@ impl Nimbra {
         };
         div()
             .absolute()
-            // Beside the traffic lights, which keep their size and place whatever the zoom:
-            // centred on their line (y = 25) and clear of them (84 from the sidebar's edge).
+            // On a Mac, beside the traffic lights, which keep their size and place whatever
+            // the zoom: centred on their line (y = 25) and clear of them (84 from the
+            // sidebar's edge). Elsewhere the window has no traffic lights: they start where
+            // the sidebar's content does, 12 in, as reload ends 12 in on the other side.
             .top(dp(25. / crate::ui::zoom() - 14.))
-            .left(dp(x + 84. / crate::ui::zoom()))
+            .left(dp(x + if cfg!(target_os = "macos") {
+                84. / crate::ui::zoom()
+            } else {
+                12.
+            }))
             .flex()
             .items_center()
             .gap(dp(4.))
@@ -1274,8 +1281,7 @@ impl Nimbra {
                     div()
                         .flex_1()
                         .min_w(dp(0.))
-                        .truncate()
-                        .child(meta(format!("Nimbra {version} is ready"), t.text2)),
+                        .child(meta(format!("Nimbra {version} is ready"), t.text2).truncate()),
                 )
                 .child(
                     div()
@@ -1311,11 +1317,9 @@ impl Nimbra {
                     div()
                         .flex_1()
                         .min_w(dp(0.))
-                        .child(
-                            div()
-                                .truncate()
-                                .child(meta(format!("Nimbra {version} just updated"), t.text2)),
-                        )
+                        // The ellipsis goes on the text's own box: on a box around it,
+                        // the text is cut short with none.
+                        .child(meta(format!("Nimbra {version} just updated"), t.text2).truncate())
                         .child(
                             div()
                                 .truncate()

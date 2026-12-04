@@ -46,7 +46,9 @@ pub fn app_window(
         display_id,
         titlebar: Some(gpui::TitlebarOptions {
             title: Some(title.into()),
-            appears_transparent: true,
+            // Off a Mac, the system's own title bar for now: GPUI leaves the minimize,
+            // maximize and close buttons to the app when it is transparent.
+            appears_transparent: cfg!(target_os = "macos"),
             traffic_light_position: Some(gpui::point(px(traffic_lights), px(traffic_lights))),
         }),
         ..Default::default()
@@ -137,7 +139,7 @@ pub fn kbd(t: &Theme, key: &str) -> Div {
         .bg(t.kbd_bg)
         .border_1()
         .border_color(t.kbd_border)
-        .child(mono(key.to_string(), t.text2))
+        .child(mono(crate::shortcuts::shown(key), t.text2))
 }
 
 pub fn avatar(tone: Tone, initials: &str, size: f32) -> Div {
@@ -298,7 +300,7 @@ pub fn button(t: &Theme, kind: ButtonKind, label: &str, key: Option<&str>) -> Di
                     .py(dp(2.))
                     .rounded(dp(5.))
                     .bg(c(0xffffff, 0.18))
-                    .child(mono(k.to_string(), gpui::white()))
+                    .child(mono(crate::shortcuts::shown(k), gpui::white()))
             })),
         ButtonKind::Secondary => base
             .bg(t.hover)
