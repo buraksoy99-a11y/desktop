@@ -1,6 +1,6 @@
 # Nimbra changelog
 
-## [Unreleased]
+## [0.1.27] - 2026-12-04
 
 ### Added
 - **Nimbra for Windows.** Nimbra now runs on Windows 10 and 11, with the same inbox, keys, settings and private, on-device mail as on the Mac. Download **Nimbra-Setup.exe** from this release: it installs for you alone, with no administrator password. Emails show in their own formatting and darken with the dark theme, new mail arrives as Windows notifications with Archive and Mark as Read, and the unread count shows on the taskbar button. Shortcuts use Ctrl where the Mac uses ⌘. Nimbra updates itself on Windows too, and only installs an update that carries Nimbra's own signature. The installer isn't signed by Microsoft yet, so Windows may warn about an unknown publisher the first time: choose **More info**, then **Run anyway**.
