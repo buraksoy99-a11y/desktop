@@ -9,12 +9,13 @@
   <p><strong>Blazing fast mail. No bloat.</strong></p>
 
   <p>
-    A native email client for macOS, written in Rust and drawn on the GPU with <a href="https://www.gpui.rs">GPUI</a>.<br />
-    Every action is one key, your mail stays on your Mac, and there is nothing in it you didn’t ask for.
+    A native email client for macOS and Windows, written in Rust and drawn on the GPU with <a href="https://www.gpui.rs">GPUI</a>.<br />
+    Every action is one key, your mail stays on your computer, and there is nothing in it you didn’t ask for.
   </p>
 
   <p>
     <img src="https://img.shields.io/badge/macOS-26%2B-black?style=flat&logo=apple" alt="macOS 26 or newer" />
+    <img src="https://img.shields.io/badge/Windows-10%20%C2%B7%2011-0078d4?style=flat" alt="Windows 10 and 11" />
     <img src="https://img.shields.io/badge/Rust-2024-b7410e?style=flat&logo=rust" alt="Rust" />
     <img src="https://img.shields.io/badge/UI-GPUI-8b7cff?style=flat" alt="GPUI" />
     <img src="https://img.shields.io/badge/mail-Gmail%20%C2%B7%20Microsoft%20%C2%B7%20IMAP-555?style=flat" alt="Gmail, Microsoft and IMAP" />
@@ -52,7 +53,7 @@
 - **Conversations that read well.** Every message folds to one line, the latest included, and can show newest first. Emails you have read, and the ones next to the open conversation, open at once. People show their profile picture instead of initials, from Apple Contacts, brand logos (BIMI) and, once you turn them on, Gravatar or company sites, in the order you choose.
 - **Find people fast.** As you type a name in search, People offers the people you write with (and your Apple Contacts, when on); picking one, or typing `with:` and an address, finds all mail with them.
 - **Apple Contacts, if you want it.** Off by default; turned on in Settings › Privacy & Security, it suggests your contacts as you write and shows their photos. Read on this Mac and never sent anywhere.
-- **Your mail, kept on this Mac.** Choose how far back (1 year by default, up to everything) and older mail fills in quietly in the background, so it opens and searches offline.
+- **Your mail, kept on your computer.** Choose how far back (1 year by default, up to everything) and older mail fills in quietly in the background, so it opens and searches offline.
 - **Writing that gets out of the way.** A formatted editor, address suggestions, attachments by drag and drop, drafts that save themselves, undo send and send later.
 - **Works offline.** Archive, star, read and send while offline; Nimbra sends it all once it can.
 - **At home on the Mac.** Nimbra can be the default mail app for email links, notifications can be archived or marked read where they appear, the Dock icon has a menu and the unread count, and mail is checked the moment the Mac wakes or the network returns.
@@ -61,11 +62,16 @@
 
 ## Install
 
-Download the signed build from [Releases](https://github.com/nimbra-mail/desktop/releases), open the disk image and drag Nimbra to Applications. It updates itself, and [CHANGELOG.md](CHANGELOG.md) has what's new. Nimbra is in alpha: expect rough edges.
+Download it from [Releases](https://github.com/nimbra-mail/desktop/releases):
+
+- **Mac** (macOS 26 or newer): open `Nimbra.dmg` and drag Nimbra to Applications. It is signed and notarized by Apple.
+- **Windows** (10 or 11): run `Nimbra-Setup.exe`. It installs for you alone, with no administrator password. The installer isn't signed by Microsoft yet, so Windows may warn about an unknown publisher the first time: choose **More info**, then **Run anyway**.
+
+Nimbra updates itself on both, and [CHANGELOG.md](CHANGELOG.md) has what's new. Nimbra is in alpha: expect rough edges.
 
 Sign in with Google or Microsoft, or add any IMAP account with its password; [Connecting your mail](docs/accounts.md) has the details.
 
-To build it yourself, with a Rust toolchain and Xcode 26:
+To build it yourself on a Mac, with a Rust toolchain and Xcode 26:
 
 ```sh
 git clone https://github.com/nimbra-mail/desktop
@@ -74,7 +80,7 @@ scripts/gpui-patch.sh sync   # once: Nimbra's patched GPUI, see docs/development
 cargo run                    # opens on sample mail; no account or network needed
 ```
 
-[Developing Nimbra](docs/development.md) has the rest: the Mac app bundle, signing, and running against your own copy of the mail engine.
+[Developing Nimbra](docs/development.md) has the rest: the Mac app bundle, signing, and running against your own copy of the mail engine. To build on Windows, see [Platforms](docs/platforms.md), which also has what differs there.
 
 ## Keys
 
@@ -95,9 +101,9 @@ The full list is in [docs/keys.md](docs/keys.md). Every key can be changed in **
 
 ## Privacy
 
-- **Your mail stays on your Mac.** Nimbra talks straight to your mail servers. There is no Nimbra server in between.
-- **Encrypted at rest.** Everything Nimbra keeps is encrypted, with a key that lives only in the Keychain.
-- **Secrets in the Keychain.** Sign-ins and passwords are never written anywhere else.
+- **Your mail stays on your computer.** Nimbra talks straight to your mail servers. There is no Nimbra server in between.
+- **Encrypted at rest.** Everything Nimbra keeps is encrypted, with a key that lives only in the Keychain (Credential Manager on Windows).
+- **Secrets in the Keychain,** or Credential Manager on Windows. Sign-ins and passwords are never written anywhere else.
 - **Apple Contacts stays local.** Off by default. When on, contacts are read on your Mac and never sent anywhere.
 - **Locked-down email.** No scripts, no navigation, nothing remote but images; and in the reader, images only when you ask.
 - **TLS everywhere,** with certificates always checked.
@@ -106,7 +112,7 @@ The full list is in [docs/keys.md](docs/keys.md). Every key can be changed in **
 
 ## Telemetry
 
-Nimbra counts two things, anonymously: how many Macs open it each day, and how many times it's opened. Each count is one event with a random id, the app version and the macOS version. Nothing about you, your accounts or your mail is ever sent. Turn it off in **Settings › Privacy & Security › Anonymous usage counts**. [Telemetry](docs/privacy.md#telemetry) shows the exact event, and [`src/usage.rs`](src/usage.rs) is all of the code.
+Nimbra counts two things, anonymously: how many computers open it each day, and how many times it's opened. Each count is one event with a random id, the app version and the system (macOS or Windows) and its version. Nothing about you, your accounts or your mail is ever sent. Turn it off in **Settings › Privacy & Security › Anonymous usage counts**. [Telemetry](docs/privacy.md#telemetry) shows the exact event, and [`src/usage.rs`](src/usage.rs) is all of the code.
 
 ## Documentation
 
