@@ -1277,12 +1277,10 @@ impl Nimbra {
                 .tooltip(tip(t.dark, "Restart Nimbra to update", ""))
                 .on_click(cx.listener(|this, _, _, cx| this.restart_to_update(cx)))
                 .child(div().size(dp(7.)).rounded_full().bg(t.mint))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(dp(0.))
-                        .child(meta(format!("Nimbra {version} is ready"), t.text2).truncate()),
-                )
+                .child(div().flex_1().min_w(dp(0.)).child(one_line(meta(
+                    format!("Nimbra {version} is ready"),
+                    t.text2,
+                ))))
                 .child(
                     div()
                         .text_size(dp(12.5))
@@ -1317,17 +1315,17 @@ impl Nimbra {
                     div()
                         .flex_1()
                         .min_w(dp(0.))
-                        // The ellipsis goes on the text's own box: on a box around it,
-                        // the text is cut short with none.
-                        .child(meta(format!("Nimbra {version} just updated"), t.text2).truncate())
-                        .child(
+                        .child(one_line(meta(
+                            format!("Nimbra {version} just updated"),
+                            t.text2,
+                        )))
+                        .child(one_line(
                             div()
-                                .truncate()
                                 .text_size(dp(12.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(t.text)
                                 .child("Read the changelog"),
-                        ),
+                        )),
                 )
                 .child(
                     div()
@@ -1512,6 +1510,16 @@ impl Nimbra {
             )
             .child(footer)
     }
+}
+
+/// `text` on one line that ends in an ellipsis when it doesn't fit. GPUI cuts text short
+/// at its box's width only for a flex item that may shrink (`min_w(0)`): in a plain box,
+/// or a flex column, the text is laid out whole and clipped with no ellipsis.
+fn one_line(text: Div) -> Div {
+    div()
+        .flex()
+        .min_w(dp(0.))
+        .child(text.flex_1().min_w(dp(0.)).truncate())
 }
 
 /// How narrow and how wide the sidebar can be dragged. No narrower than its usual width:

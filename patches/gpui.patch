@@ -31,6 +31,44 @@ index 384306367bc014b4492155ced3598c2baafe85d0..8f075abb04c297c728a58b9d9fa61f64
  
  [dependencies.thiserror]
  version = "2.0.12"
+diff --git a/third_party/gpui/src/elements/text.rs b/third_party/gpui/src/elements/text.rs
+index 5d34ccfa5d78e09d47b36a2e061fdaa0fbbca45f..858c617bbd8ef5f2e9dc09bbcd8fae554faff1e0 100644
+--- a/third_party/gpui/src/elements/text.rs
++++ b/third_party/gpui/src/elements/text.rs
+@@ -316,6 +316,9 @@ struct TextLayoutInner {
+     lines: SmallVec<[WrappedLine; 1]>,
+     line_height: Pixels,
+     wrap_width: Option<Pixels>,
++    // Nimbra: the width the text was cut short at, so a layout made before the width was
++    // known (whole, with no ellipsis) is not reused once it is.
++    truncate_width: Option<Pixels>,
+     size: Option<Size<Pixels>>,
+     bounds: Option<Bounds<Pixels>>,
+ }
+@@ -373,6 +376,7 @@ impl TextLayout {
+                 if let Some(text_layout) = element_state.0.borrow().as_ref()
+                     && text_layout.size.is_some()
+                     && (wrap_width.is_none() || wrap_width == text_layout.wrap_width)
++                    && truncate_width == text_layout.truncate_width
+                 {
+                     return text_layout.size.unwrap();
+                 }
+@@ -406,6 +410,7 @@ impl TextLayout {
+                         len: 0,
+                         line_height,
+                         wrap_width,
++                        truncate_width,
+                         size: Some(Size::default()),
+                         bounds: None,
+                     });
+@@ -424,6 +429,7 @@ impl TextLayout {
+                     len,
+                     line_height,
+                     wrap_width,
++                    truncate_width,
+                     size: Some(size),
+                     bounds: None,
+                 });
 diff --git a/third_party/gpui/src/platform.rs b/third_party/gpui/src/platform.rs
 index 047a005548ba0c7c34f6641a91333723883203cc..0967574f40a3287b2e57b22839a44152a4826031 100644
 --- a/third_party/gpui/src/platform.rs
