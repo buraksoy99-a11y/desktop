@@ -1,6 +1,6 @@
 # Nimbra changelog
 
-## [Unreleased]
+## [0.1.29] - 2026-12-05
 
 ### Added
 - **Fastmail accounts over JMAP.** Add Fastmail from its own card in **Add account**, with an API token in place of your password: **Make an API token** opens Fastmail's page for one, and it needs access to Mail and to Email submission. Mail is read, searched, labelled, archived and sent over JMAP, new mail arrives the moment Fastmail announces it, and your sending identities show up as addresses to send from. Any other server with JMAP works the same way, found from your address. The token is kept in your Mac's Keychain (your login keyring on Linux, Credential Manager on Windows); when it's revoked, **Sign in again** or **New token** in Settings › Accounts takes a new one. A Fastmail account you added over IMAP stays as it is, and typing a password under **Another address** still adds one over IMAP.
