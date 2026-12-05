@@ -14,7 +14,7 @@ use crate::checking::{Asked, Checks, within};
 use crate::data::{COMMANDS, Mail, inbox};
 use crate::gmail;
 use crate::input::{InputEvent, TextInput};
-use crate::keyboard::{self, Pane, Row as SidebarRow};
+use crate::keyboard::{self, LabelRow, Pane, Row as SidebarRow};
 use crate::leaving::{self, End, Leaving, SavedAs, Steps, Underway};
 use crate::mail::{self, View};
 use crate::rich::{self, Block, Kind};
@@ -727,6 +727,9 @@ pub struct Nimbra {
     /// Sidebar sections folding or unfolding right now: when it started, and a number per
     /// fold (for its animation).
     folding: HashMap<&'static str, (std::time::Instant, usize)>,
+    /// The same for labels folding the labels under them away and back, by fold key
+    /// (`keyboard::TreeLabel::fold_key`).
+    label_folding: HashMap<String, (std::time::Instant, usize)>,
     fold_gen: usize,
     /// The time between frames while something animates (measured: 60 Hz, 120 Hz…), and
     /// when the last frame was drawn.
@@ -811,6 +814,10 @@ pub struct Nimbra {
     label_sheet: LabelSheet,
     /// The New label sheet's name field, while it is open.
     new_label: Option<Entity<TextInput>>,
+    /// The label the sheet's label goes inside (its whole name), or none at the top.
+    label_parent: Option<String>,
+    /// The sheet's list of labels to nest it under is open.
+    label_picking: bool,
     _new_label_subscription: Option<gpui::Subscription>,
     /// What each item of the open Move to menu does.
     move_targets: Vec<MoveTarget>,
@@ -1279,6 +1286,7 @@ impl Nimbra {
             frame_interval: std::cell::Cell::new(1. / 60.),
             last_frame: None,
             folding: HashMap::new(),
+            label_folding: HashMap::new(),
             filter_gen: 0,
             filter_switched: None,
             fold_gen: 0,
@@ -1313,6 +1321,8 @@ impl Nimbra {
             confirm: None,
             label_sheet: LabelSheet::New { apply: true },
             new_label: None,
+            label_parent: None,
+            label_picking: false,
             _new_label_subscription: None,
             move_targets: Vec::new(),
             editor: None,
