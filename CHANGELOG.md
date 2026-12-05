@@ -1,6 +1,6 @@
 # Nimbra changelog
 
-## [Unreleased]
+## [0.1.31] - 2026-12-05
 
 ### Added
 - **A paperclip on each message with files.** In a conversation, a message that carries files shows the list's paperclip beside its time, folded or open, in the same place so nothing moves as it opens; an image in the body is not a file. No more opening messages one by one to find the attachment. Thanks, [kwinchester531](https://github.com/kwinchester531), for the idea.
