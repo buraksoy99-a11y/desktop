@@ -1,6 +1,6 @@
 # Nimbra changelog
 
-## [Unreleased]
+## [0.1.34] - 2026-12-06
 
 ### New
 - **Folders inside folders on every account.** IMAP, Microsoft and JMAP accounts now nest their folders as Gmail accounts nest labels: "New label inside…" makes one inside another, and Edit's "Nest under" moves one inside another folder or back to the top, with everything inside it. It works with each server's own way of writing folders inside folders, including servers that keep every folder inside the inbox.
