@@ -1,6 +1,6 @@
 # Nimbra changelog
 
-## [Unreleased]
+## [0.1.35] - 2026-12-06
 
 ### New
 - **Spam shows its unread count.** The Spam mailbox in the sidebar now has a count of its unread conversations, like the Inbox and labels, so a real message caught as spam does not go unnoticed. It goes up and down as you mark conversations spam or not spam, read or unread. Trash, Sent and All Mail still have no count. Thanks, [kwinchester531](https://github.com/kwinchester531).
