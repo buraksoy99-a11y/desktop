@@ -1,6 +1,6 @@
 # Nimbra changelog
 
-## [Unreleased]
+## [0.1.33] - 2026-12-06
 
 ### Fixed
 - **The loading list matches your layout.** With No split, the list's loading placeholder drew a reading pane beside it and always used Default rows, so everything moved when the mail arrived. It now spans the window and follows the list's density. Thanks, [kwinchester531](https://github.com/kwinchester531).
