@@ -1,6 +1,6 @@
 # Nimbra changelog
 
-## [Unreleased]
+## [0.1.36] - 2026-12-06
 
 ### Changed
 - **Nimbra runs on macOS 13 and newer.** It said it needed macOS 26; it runs on macOS 13 Ventura, 14 Sonoma and 15 Sequoia too, tried on 13 and 15 (opening the download, the mailbox, a message, writing one and Settings).
