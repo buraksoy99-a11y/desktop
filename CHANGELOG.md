@@ -1,6 +1,6 @@
 # Nimbra changelog
 
-## [Unreleased]
+## [0.1.37] - 2026-12-06
 
 ### Fixed
 - **Select all selects the whole mailbox.** ⌘A and Select all picked only the conversations loaded so far, a page or two of a large inbox, unless you scrolled all the way down first. Now the rest of the mailbox loads and is selected as it comes, and the count grows until every conversation is in, up to 2,000. Changing the selection or the mailbox stops it.
