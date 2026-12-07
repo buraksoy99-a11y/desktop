@@ -1,6 +1,6 @@
 # Nimbra changelog
 
-## [Unreleased]
+## [0.1.40] - 2026-12-07
 
 ### Changed
 - **Diagnostics tells when things happened.** Each line of the log starts with the time it was written, and the report says when it was made and which mailbox was on screen, so a slow step can be told from a stuck one.
