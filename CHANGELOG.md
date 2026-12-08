@@ -1,6 +1,6 @@
 # Nimbra changelog
 
-## [Unreleased]
+## [0.1.42] - 2026-12-08
 
 ### Fixed
 - **Nimbra 0.1.41 for Linux and Windows.** 0.1.41 came out only for the Mac: its Linux and Windows versions did not build. This release brings its changes to Linux and Windows. On the Mac, nothing changes from 0.1.41.
