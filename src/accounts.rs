@@ -756,7 +756,7 @@ impl Nimbra {
             if view == View::ALL_INBOXES {
                 self.all_inboxes_whole = all_inboxes_whole;
             }
-            self.cache.insert(view, mails);
+            self.cache_view(view, mails);
         }
         // Left before its store had opened.
         if !self.other_stores.contains_key(&left) {
@@ -1204,7 +1204,8 @@ impl Nimbra {
             self.notice = None;
         }
         self.loaded();
-        self.cache.insert(self.mailbox, self.listed());
+        let listed = self.listed();
+        self.cache_view(self.mailbox, listed);
         self.count_listed();
         self.persist(cx);
         self.prefetch(cx);
