@@ -1,6 +1,6 @@
 # Nimbra changelog
 
-## [Unreleased]
+## [0.1.41] - 2026-12-08
 
 ### New
 - **Shortcuts like Gmail, Apple Mail or Outlook.** Settings › Shortcuts › Keys like sets your shortcuts to the ones you know from Gmail, Apple Mail (on a Mac) or Outlook in one step; Nimbra's own stay the default. Change any key afterwards and the row says how many differ from the set you chose, and Reset all shortcuts goes back to that set. Each set has only keys its app's own help lists. Gmail's `v` (Move to) is next.
