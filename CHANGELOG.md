@@ -1,6 +1,6 @@
 # Nimbra changelog
 
-## [Unreleased]
+## [0.1.44] - 2026-12-08
 
 ### Changed
 - **Large IMAP mailboxes show sooner.** The inbox of an account added with a password (a Gmail app password, iCloud, Fastmail, any IMAP server) shows once its newest 100 messages are in, instead of 300, and the rest come in the background. Adding an account checks its incoming and outgoing servers at the same time, and a connection that went quiet (after a sleep, on a new network) is noticed in seconds instead of a minute.
